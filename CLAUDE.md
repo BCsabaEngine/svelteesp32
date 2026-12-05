@@ -90,6 +90,6 @@ Tests in `test/unit/`, fixtures in `test/fixtures/sample-files/`. `repoConsisten
 
 ## CI / release
 
-Both workflows (`ci-dev.yaml` on any non-main branch, `ci-full.yaml` on main) run the same gate on a **Node 24/26 matrix**: `format:check` → `lint:check` → `build` → `typecheck` → `test:coverage`. Formatting and lint are checked, not fixed — run `npm run fix` before pushing. `ci-dev.yaml` also runs for fork pull requests and has a `firmware` job compiling a subset of the PlatformIO envs.
+Both workflows (`ci-dev.yaml` on any non-main branch, `ci-full.yaml` on main) run the same gate on a **Node 24/26 matrix**: `format:check` → `lint:check` → `build` → `typecheck` → `test:coverage`. Formatting and lint are checked, not fixed — run `npm run fix` before pushing. `ci-dev.yaml` also runs for fork pull requests. CI does not run PlatformIO builds.
 
 **A push to `main` publishes.** `ci-full.yaml` tags from `package.json`'s `version` (`create-tag-action`, `release: true`) and then `npm publish`es — so the version bump in `package.json` _is_ the release trigger, and merging with a version that is already tagged silently skips the publish job instead of failing. The npm tarball ships only `bin/*.js`, `dist/**` and `svelteesp32.schema.json` (`files`), with two entry points in `exports`: `.` → `dist/index.js` and `./vite` → `dist/vitePlugin.js`.

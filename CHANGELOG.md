@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`svelteesp32 --version` / `-v`** prints the tool version. `--version <value>` still embeds a version string in the header.
-- CI runs on pull requests from forks and compiles generated headers with PlatformIO.
+- CI runs on pull requests from forks.
 
 ### Fixed
 

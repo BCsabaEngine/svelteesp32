@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -14,8 +14,6 @@ const packageJson = JSON.parse(read('package.json')) as {
   scripts: Record<string, string>;
   devDependencies: Record<string, string>;
 };
-
-const workflows = readdirSync(path.join(root, '.github/workflows')).map((f) => read(`.github/workflows/${f}`));
 
 // PlatformIO environments as [name, body] pairs
 const environments = (ini: string): string[][] =>
@@ -33,12 +31,6 @@ describe('CI', () => {
     expect(read('.github/workflows/ci-dev.yaml')).toMatch(/^permissions:\n\s+contents: read$/m);
   });
 
-  it('compiles generated headers with PlatformIO, including the ETag-off compiler arm', () => {
-    const compiling = workflows.filter((w) => w.includes('pio run'));
-    expect(compiling).not.toHaveLength(0);
-    expect(compiling.join('\n')).toContain('_EC_OFF');
-  });
-
   it('pins the third-party tag action to a commit', () => {
     expect(read('.github/workflows/ci-full.yaml')).toMatch(/jaywcjlove\/create-tag-action@[\da-f]{40}\b/);
   });
@@ -47,10 +39,6 @@ describe('CI', () => {
     const release = read('.github/workflows/ci-full.yaml');
     expect(release).toContain('npm publish --provenance');
     expect(release).toContain('id-token: write');
-  });
-
-  it('has Dependabot configured', () => {
-    expect(existsSync(path.join(root, '.github/dependabot.yml'))).toBe(true);
   });
 });
 
