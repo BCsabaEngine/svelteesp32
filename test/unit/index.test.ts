@@ -1601,7 +1601,7 @@ describe('index.ts main pipeline integration', () => {
       const { main } = await import('../../src/index');
       main();
 
-      expect(fs.readFileSync).not.toHaveBeenCalled();
+      expect(fs.readFileSync).not.toHaveBeenCalledWith(MANIFEST_PATH, 'utf8');
       expect(loggedLines(console.log).some((l) => l.includes('Change summary'))).toBe(false);
     });
 
@@ -1702,7 +1702,7 @@ describe('index.ts main pipeline integration', () => {
 
     it('should exit without printing when the error has an empty message', async () => {
       mockGetFiles.mockImplementation(() => {
-        // eslint-disable-next-line unicorn/error-message -- the empty message is the case under test
+        // the empty message is the case under test
         throw new Error('');
       });
       mockCommandLine();
@@ -1728,5 +1728,90 @@ describe('index.ts main pipeline integration', () => {
       expect(allLogs.find((l) => l.includes('[DRY RUN] Engine:'))).toContain('SPA: no');
       expect(allLogs.some((l) => l.includes('SPA catch-all'))).toBe(false);
     });
+  });
+});
+
+describe('pipeline robustness', () => {
+  const originalExit = process.exit;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.resetModules();
+    process.exit = vi.fn() as never;
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    mockCommandLine();
+  });
+
+  afterEach(() => {
+    process.exit = originalExit;
+    vi.mocked(fs.readFileSync).mockReset();
+    vi.restoreAllMocks();
+  });
+
+  it('turns a file extension into a valid C++ identifier part', async () => {
+    const { updateExtensionGroup } = await import('../../src/index');
+    const groups: ExtensionGroup[] = [];
+    updateExtensionGroup(groups, 'MY-EXT');
+    updateExtensionGroup(groups, 'MY_EXT');
+    expect(groups).toEqual([{ extension: 'MY_EXT', count: 2 }]);
+  });
+
+  it('does not rewrite a header whose content did not change', async () => {
+    vi.mocked(fs.readFileSync).mockReturnValue('mock-cpp-code');
+    const { main } = await import('../../src/index');
+    main();
+    expect(fs.writeFileSync).not.toHaveBeenCalled();
+  });
+
+  it('rewrites a header whose content changed', async () => {
+    vi.mocked(fs.readFileSync).mockReturnValue('old content');
+    const { main } = await import('../../src/index');
+    main();
+    expect(fs.writeFileSync).toHaveBeenCalledOnce();
+  });
+
+  it('reports an argument error as a message instead of a stack trace', async () => {
+    const commandLine = await import('../../src/commandLine');
+    vi.mocked(commandLine.parseArguments).mockImplementationOnce(() => {
+      throw new Error('Unknown flag: --nope');
+    });
+    process.exit = vi.fn(() => {
+      throw new Error('exit');
+    }) as never;
+    const { main } = await import('../../src/index');
+    expect(() => main()).toThrow('exit');
+    expect(console.error).toHaveBeenCalledWith('Unknown flag: --nope');
+    expect(process.exit).toHaveBeenCalledWith(1);
+  });
+
+  it('lists the trailing-slash base path route in a dry run', async () => {
+    const { createSourceEntry, formatDryRunRoutes } = await import('../../src/index');
+    const source = createSourceEntry(
+      'index.html',
+      'index_html',
+      Buffer.alloc(10),
+      Buffer.alloc(5),
+      'text/html',
+      'h',
+      false
+    );
+    expect(formatDryRunRoutes([source], 'psychic', '/ui', false)).toMatch(/GET \/ui\/ /);
+  });
+
+  it('lists percent-encoded routes in a dry run, except for the decoding async engine', async () => {
+    const { createSourceEntry, formatDryRunRoutes } = await import('../../src/index');
+    const source = createSourceEntry(
+      'a b.js',
+      'a_b_js',
+      Buffer.alloc(10),
+      Buffer.alloc(5),
+      'text/javascript',
+      'h',
+      false
+    );
+    expect(formatDryRunRoutes([source], 'espidf', '', false)).toContain('GET /a%20b.js');
+    expect(formatDryRunRoutes([source], 'async', '', false)).toContain('GET /a b.js');
   });
 });

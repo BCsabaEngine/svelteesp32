@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.4.0] - 2026-12-05
+
+### Changed
+
+- **Node.js >= 24 required**: Node.js 22 is no longer supported. CI runs on Node.js 24 and 26, and the package is published from Node.js 24.
+- **Generated headers start with `#pragma once`.**
+- **espidf: the init function returns `esp_err_t`** (previously `void`): every route is still attempted, and the first registration error is returned, e.g. `ESP_ERR_HTTPD_HANDLERS_FULL`. Existing calls that ignore the result compile unchanged.
+- **psychic, espidf, webserver: `<basepath>/` is registered** next to `<basepath>`, which adds one to `<PREFIX>_URI_HANDLERS`.
+- **A header whose content did not change is no longer rewritten**, so the firmware build has nothing to redo.
+- The `//config:` line shows `sourcepath` relative to the working directory, so headers no longer contain local absolute paths.
+- The npm package is published with provenance; doc comments are kept in the published type declarations.
+- Updated dev dependencies; `eslint-plugin-unicorn`, `nodemon`, `ts-node` and `@types/picomatch` removed.
+
+### Added
+
+- **`svelteesp32 --version` / `-v`** prints the tool version. `--version <value>` still embeds a version string in the header.
+- CI runs on pull requests from forks.
+
+### Fixed
+
+- **`--etag=compiler` builds without `-D <PREFIX>_ENABLE_ETAG` did not compile**: the file manifest referenced the `#ifdef`'d-out ETag arrays.
+- **async with `--basepath`**: the base path route matched everything below it, so files registered after `index.html` (e.g. `vite.svg`) were answered with `index.html`.
+- **`<basepath>/` returned 404** on psychic, webserver and espidf without `--spa`.
+- **File names with spaces or non-ASCII characters returned 404** on psychic, espidf and webserver, which compare the percent-encoded request path. A `"` in a file name produced invalid C++.
+- A file extension such as `.my-ext` produced an invalid define name.
+- `<PREFIX>_FILES[].gzipSize` was non-zero when the data was not compressed.
+- espidf `--spa` answered unknown `POST`/`PUT` requests with `index.html` and `200`.
+- With both `index.html` and `index.htm` present the default route was registered twice; `index.html` now owns it.
+- **Vite plugin:** a string `maxsize`/`maxgzipsize` from a JavaScript config was silently ignored; `dryrun` and `analyze` from the RC file were ignored; an RC file in the Vite `root` is now found when the working directory has none.
+- Argument and RC file errors print a message instead of a stack trace; `--help` works with a broken RC file; non-string RC values for path and identifier options are rejected clearly.
+- `doctor` no longer reports percent-encoded references (`my%20photo.png`) as unresolved.
+- `init` says when an answer is replaced by a default and passes on the exit code of the follow-up run.
+- **README examples:** PsychicHttp 3.x snippets use `server.begin()` (there is no `listen()`); the multiple-frontends recipe sets `--espmethod`/`--define` and includes each header in its own `.cpp`; the ESP-IDF snippets size `max_uri_handlers`; the manifest and `--analyze` samples match the real output; the `onFileServed` override notes it must live in another translation unit.
+
 ## [3.3.1] - 2026-11-20
 
 ### Fixed

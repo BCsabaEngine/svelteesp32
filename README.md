@@ -65,10 +65,10 @@ Include in your ESP32 project:
 #include <PsychicHttp.h>
 #include "svelteesp32.h"
 
-PsychicHttpServer server;
+PsychicHttpServer server(80);
 
 void setup() {
-    server.listen(80);
+    server.begin();
     initSvelteStaticFiles(&server);
 }
 ```
@@ -116,6 +116,7 @@ flowchart TD
 
 ## What's New
 
+- **v3.4.0** — **Node.js >= 24 required**: Node.js 22 is no longer supported; CI runs on Node.js 24 and 26. Fixes `--etag=compiler` builds without `-D SVELTEESP32_ENABLE_ETAG` failing to compile, `--basepath` routing (async served `index.html` for some assets; `/ui/` was a 404 on the other engines) and 404s for file names with spaces or non-ASCII characters. The ESP-IDF init function now returns `esp_err_t`, headers carry `#pragma once`, unchanged headers are not rewritten, and `svelteesp32 --version` prints the tool version. The Vite plugin now honours `dryrun` and `analyze` from the RC file
 - **v3.3.0** — **`svelteesp32 doctor`**: lint the build output for base path mismatches, CDN references, leftover source maps, oversized files, over-long URIs and filename collisions before flashing. **JSON Schema for the RC file** (`svelteesp32.schema.json`): add `"$schema"` to `.svelteesp32rc.json` for editor autocomplete, hover docs and validation; `npx svelteesp32 init` now writes it
 - **v3.2.0** — **HTTP `HEAD` support** on the psychic and async engines (always on, no flag): `curl -I`, health checks and uptime monitors now get the same status and headers as `GET`, with no body. psychic file routes are registered as `HTTP_ANY` and return `405 Method Not Allowed` for non-GET/HEAD instead of falling through to `index.html`. Also fixes ETag/`304` on the **webserver** engine, which never fired because Arduino `WebServer` was not told to retain the `If-None-Match` header. **RFC-compliant ETags**: the tag is now quoted (`ETag: "387b88e345cc56ef"`) as RFC 9110 requires and truncated to 16 hex characters — 18 bytes per file instead of 64, on every response header and every conditional request — and `If-None-Match` is matched with `strstr()`, so browsers sending a comma-separated list or a weak `W/"…"` validator now get their `304` instead of a full `200`
 - **v3.1.0** — Removed `handlebars`, `picomatch`, and `mime-types` dependencies; C++ generation is now pure TypeScript with a built-in MIME type map and direct `tinyglobby` exclude handling. `--cachetime-html` → `--cachetimehtml`, `--cachetime-assets` → `--cachetimeassets` (CLI now matches RC file keys); `--dry-run` alias removed — use `--dryrun`. `SVELTEESP32_URI_HANDLERS`/`SVELTEESP32_MAX_URI_HANDLERS` (psychic/espidf) now reflect the exact registered route count, including the default `/` route and `--spa` catch-all
@@ -136,7 +137,7 @@ flowchart TD
 
 ## Requirements
 
-- Node.js >= 22
+- Node.js >= 24
 - npm >= 10
 
 ---
@@ -157,7 +158,7 @@ The `init` command creates a `.svelteesp32rc.json` configuration file interactiv
 npx svelteesp32 init
 ```
 
-It asks for engine, source path, output path, and ETag preference, writes the RC file, and optionally runs the tool immediately.
+It asks for engine, source path, output path, and ETag preference, writes the RC file, and optionally runs the tool immediately. An unrecognised answer is reported and replaced by the default.
 
 ### Vite Plugin
 
@@ -203,11 +204,13 @@ export default defineConfig({
 
 `sourcepath` defaults to Vite's `build.outDir` in both modes.
 
+In RC file mode the working directory is searched first, then Vite's `root`, then your home directory; relative paths in an RC file found in the Vite `root` are resolved against it. `dryrun` and `analyze` in the RC file apply to the plugin too: no header is written, and `analyze` fails the build when over budget.
+
 **Plugin options**
 
 | Option            | Type                                        | Default                   | Description                                        |
 | ----------------- | ------------------------------------------- | ------------------------- | -------------------------------------------------- |
-| `output`          | `string`                                    | RC `outputfile`           | Output `.h` file path                              |
+| `output`          | `string`                                    | (required)                | Output `.h` file path                              |
 | `sourcepath`      | `string`                                    | Vite's `build.outDir`     | Source directory (compiled web files)              |
 | `engine`          | `'psychic'\|'async'\|'espidf'\|'webserver'` | `'psychic'`               | Target web server engine                           |
 | `etag`            | `'always'\|'never'\|'compiler'`             | `'never'`                 | ETag generation mode                               |
@@ -265,6 +268,7 @@ Watch your files get optimized in real-time:
 - Gzip level 9 compression when beneficial (>1KB, >15% size reduction)
 - Duplicate file detection via SHA256 hashing
 - Smart skip of pre-compressed files (.gz, .br) when originals exist
+- A header whose content did not change is left untouched, so the firmware build has nothing to redo (`--created` always changes it)
 
 ### ESP32 Integration
 
@@ -274,10 +278,10 @@ Watch your files get optimized in real-time:
 #include <PsychicHttp.h>
 #include "svelteesp32.h"
 
-PsychicHttpServer server;
+PsychicHttpServer server(80);
 
 void setup() {
-    server.listen(80);
+    server.begin();
     initSvelteStaticFiles(&server);  // One line. Done.
 }
 ```
@@ -324,8 +328,9 @@ httpd_handle_t server = NULL;
 
 void app_main() {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    config.max_uri_handlers = SVELTEESP32_MAX_URI_HANDLERS;  // the default of 8 is often too small
     httpd_start(&server, &config);
-    initSvelteStaticFiles(server);
+    ESP_ERROR_CHECK(initSvelteStaticFiles(server));
 }
 ```
 
@@ -333,12 +338,14 @@ Working examples with LED control via web interface: [Arduino/PlatformIO](demo/e
 
 ### What Gets Generated
 
-The generated header file includes everything your ESP needs:
+The generated header file includes everything your ESP needs (psychic engine, `--etag=always`, abridged):
 
 ```c
-//engine:   PsychicHttpServer V2
-//config:   engine=psychic sourcepath=./dist outputfile=./output.h etag=always gzip=always cachetime=0 espmethod=initSvelteStaticFiles define=SVELTEESP32
-//
+//engine:   PsychicHttpServer
+//config:   source=cli engine=psychic sourcepath=./dist outputfile=output.h etag=always gzip=always cachetime=0 espmethod=initSvelteStaticFiles define=SVELTEESP32
+
+#pragma once
+...
 #define SVELTEESP32_COUNT 5
 #define SVELTEESP32_SIZE 468822
 #define SVELTEESP32_SIZE_GZIP 145633
@@ -347,17 +354,14 @@ The generated header file includes everything your ESP needs:
 #define SVELTEESP32_CSS_FILES 1
 #define SVELTEESP32_JS_FILES 1
 ...
-
 #include <Arduino.h>
 #include <PsychicHttp.h>
 #include <PsychicHttpsServer.h>
-
-static const uint8_t datagzip_assets_index_KwubEIf__js[12547] = {0x1f, 0x8b, 0x8, 0x0, ...
-static const uint8_t datagzip_assets_index_Soe6cpLA_css[5368] = {0x1f, 0x8b, 0x8, 0x0, 0x0, ...
+static const uint8_t datagzip_assets_index_KwubEIf__js[12547] = { 31,139,8,0, ... };
+static const uint8_t datagzip_assets_index_Soe6cpLA_css[5368] = { 31,139,8,0, ... };
 static const char etag_assets_index_KwubEIf__js[] = "\"387b88e345cc56ef\"";
 static const char etag_assets_index_Soe6cpLA_css[] = "\"d4f23bc45ef67890\"";
-
-// File manifest for runtime introspection
+// File manifest struct
 struct SVELTEESP32_FileInfo {
   const char* path;
   uint32_t size;
@@ -365,36 +369,31 @@ struct SVELTEESP32_FileInfo {
   const char* etag;
   const char* contentType;
 };
-const SVELTEESP32_FileInfo SVELTEESP32_FILES[] = {
+// File manifest array
+static const SVELTEESP32_FileInfo SVELTEESP32_FILES[] = {
   { "/assets/index-KwubEIf-.js", 38850, 12547, etag_assets_index_KwubEIf__js, "text/javascript" },
   { "/assets/index-Soe6cpLA.css", 32494, 5368, etag_assets_index_Soe6cpLA_css, "text/css" },
   ...
 };
-const size_t SVELTEESP32_FILE_COUNT = sizeof(SVELTEESP32_FILES) / sizeof(SVELTEESP32_FILES[0]);
-...
-
-// File served hook - override with your own implementation for metrics/logging
+static const size_t SVELTEESP32_FILE_COUNT = sizeof(SVELTEESP32_FILES) / sizeof(SVELTEESP32_FILES[0]);
+// File served hook - override with your own implementation
 extern "C" void __attribute__((weak)) SVELTEESP32_onFileServed(const char* path, int statusCode) {}
-
+// Http Handlers
 void initSvelteStaticFiles(PsychicHttpServer * server) {
+// assets/index-KwubEIf-.js
   server->on("/assets/index-KwubEIf-.js", HTTP_ANY, [](PsychicRequest * request, PsychicResponse * response) {
     if (request->method() != HTTP_GET && request->method() != HTTP_HEAD) {
       response->setCode(405);
       response->addHeader("Allow", "GET, HEAD");
       return response->send();
     }
-
-    // A 304 repeats the ETag and Cache-Control of the 200 it replaces (RFC 7232 4.1), so the
-    // client can refresh the cached entry's freshness lifetime instead of revalidating every load.
-    if (request->hasHeader("If-None-Match") &&
-        strstr(request->header("If-None-Match").c_str(), etag_assets_index_KwubEIf__js) != nullptr) {
+    if (request->hasHeader("If-None-Match") && strstr(request->header("If-None-Match").c_str(), etag_assets_index_KwubEIf__js) != nullptr) {
       response->setCode(304);
       response->addHeader("Cache-Control", "no-cache");
       response->addHeader("ETag", etag_assets_index_KwubEIf__js);
       SVELTEESP32_onFileServed("/assets/index-KwubEIf-.js", 304);
       return response->send();
     }
-
     response->setContentType("text/javascript");
     response->addHeader("Content-Encoding", "gzip");
     response->addHeader("Cache-Control", "no-cache");
@@ -405,10 +404,11 @@ void initSvelteStaticFiles(PsychicHttpServer * server) {
     SVELTEESP32_onFileServed("/assets/index-KwubEIf-.js", 200);
     return response->send();
   });
-
   // ... more routes
 }
 ```
+
+A `304` repeats the `ETag` and `Cache-Control` of the `200` it replaces (RFC 9110 §15.4.5), so the browser can refresh the cached entry's lifetime.
 
 ---
 
@@ -417,13 +417,13 @@ void initSvelteStaticFiles(PsychicHttpServer * server) {
 | Engine                   | Flag           | Best For                     | Platform        | Library                                                                      |
 | ------------------------ | -------------- | ---------------------------- | --------------- | ---------------------------------------------------------------------------- |
 | **PsychicHttpServer V2** | `-e psychic`   | Maximum performance          | ESP32 only      | [PsychicHttp 2.2.0, 3.1.2](https://github.com/hoeken/PsychicHttp)            |
-| **ESPAsyncWebServer**    | `-e async`     | Cross-platform compatibility | ESP32 + ESP8266 | [ESPAsyncWebServer v3.12.0](https://github.com/ESP32Async/ESPAsyncWebServer) |
+| **ESPAsyncWebServer**    | `-e async`     | Cross-platform compatibility | ESP32 + ESP8266 | [ESPAsyncWebServer v3.12.1](https://github.com/ESP32Async/ESPAsyncWebServer) |
 | **Arduino WebServer**    | `-e webserver` | No dependencies, simplicity  | ESP32 only      | (built-in)                                                                   |
 | **Native ESP-IDF**       | `-e espidf`    | Pure ESP-IDF projects        | ESP32 only      | (built-in)                                                                   |
 
 **Recommendation:** For ESP32-only projects, use PsychicHttpServer V2 (`-e psychic`) for the fastest, most stable experience.
 
-**Note:** For native ESP-IDF, configure `httpd_config_t.max_uri_handlers`. The generated header provides `SVELTEESP32_URI_HANDLERS` (the exact number of routes registered, accounting for the default `/` route and the `--spa` catch-all handler) and `SVELTEESP32_MAX_URI_HANDLERS` (`SVELTEESP32_URI_HANDLERS` + 5 safety margin for your own custom routes) for use directly in your sketch.
+**Note:** For native ESP-IDF, configure `httpd_config_t.max_uri_handlers`; the init function returns `esp_err_t` with the first registration error (e.g. `ESP_ERR_HTTPD_HANDLERS_FULL`). The generated header provides `SVELTEESP32_URI_HANDLERS` (the exact number of routes registered, accounting for the default route, its trailing-slash form under `--basepath`, and the `--spa` catch-all handler) and `SVELTEESP32_MAX_URI_HANDLERS` (`SVELTEESP32_URI_HANDLERS` + 5 safety margin for your own custom routes) for use directly in your sketch.
 
 PsychicHttp does **not** need this: since 3.x it registers one wildcard esp-idf handler per HTTP method and routes endpoints internally, overwriting `server.config.max_uri_handlers` in `start()`. Assigning it has no effect. The two defines are still emitted for the psychic engine, but they are informational only.
 
@@ -463,7 +463,7 @@ If-None-Match: W/"387b88e345cc56ef"
 If-None-Match: "0badcafe0badcafe", "387b88e345cc56ef"
 ```
 
-> **Browser compatibility note:** ETags and `Cache-Control: max-age` are universally supported in all modern browsers. Very old clients (IE6/7, early Android 2.x WebViews) may ignore `must-revalidate` or mishandle 304 responses. If you target these environments, set `--etag=never` and `--cachetime=0` to force full downloads on every request.
+> **Browser compatibility note:** ETags and `Cache-Control: max-age` are universally supported in all modern browsers. Very old clients (IE6/7, early Android 2.x WebViews) may ignore `Cache-Control` or mishandle 304 responses. If you target these environments, set `--etag=never` and `--cachetime=0` to force full downloads on every request.
 
 ### Browser Cache Control
 
@@ -525,24 +525,40 @@ Excluded 3 file(s):
 
 ### Multiple Frontends (Base Path)
 
-Serve multiple web apps from one ESP32 using URL prefixes:
+Serve multiple web apps from one ESP32 using URL prefixes. Give each header its own function name and define prefix:
 
 ```bash
-npx svelteesp32 -s ./admin-dist -o ./admin.h --basepath=/admin
-npx svelteesp32 -s ./user-dist -o ./user.h --basepath=/app
+npx svelteesp32 -s ./admin-dist -o ./src/admin.h --basepath=/admin --espmethod=initAdmin --define=ADMIN
+npx svelteesp32 -s ./user-dist -o ./src/user.h --basepath=/app --espmethod=initApp --define=APP
 ```
 
-```c
-#include "admin.h"  // Serves at /admin/*
-#include "user.h"   // Serves at /app/*
+Include each header in a **separate `.cpp` file**. Data arrays are named after the files, so two builds that both contain `index.html` collide when included in the same translation unit:
+
+```cpp
+// admin.cpp (app.cpp is the same with "user.h")
+#include "admin.h"  // serves /admin/*, defines initAdmin()
+```
+
+```cpp
+// main.cpp
+#include <PsychicHttp.h>
+
+void initAdmin(PsychicHttpServer* server);
+void initApp(PsychicHttpServer* server);
+
+PsychicHttpServer server(80);
 
 void setup() {
-    server.listen(80);
-    initSvelteStaticFiles_admin(&server);
-    initSvelteStaticFiles_user(&server);
+    server.begin();
+    initAdmin(&server);
+    initApp(&server);
     server.on("/api/data", HTTP_GET, handleApiData);
 }
 ```
+
+The ESP-IDF header declares its init function `static inline`, so there, wrap the call in a function in each `.c` file.
+
+Both `/admin` and `/admin/` serve that app's `index.html`. File names with spaces or non-ASCII characters work as the browser requests them.
 
 **Rules:** Must start with `/`, no trailing slash, no double slashes.
 
@@ -562,7 +578,7 @@ What gets generated per engine:
 | `psychic`   | `server->on("/*", ...)` (no basePath) already handled by `defaultEndpoint`; `server->on("/app/*", ...)` registered for `HTTP_GET` and `HTTP_HEAD` when basePath is set |
 | `async`     | `server->onNotFound(...)` with optional basePath prefix check                                                                                                          |
 | `webserver` | `server->onNotFound(...)` with optional basePath prefix check                                                                                                          |
-| `espidf`    | `httpd_register_err_handler(HTTPD_404_NOT_FOUND, ...)`                                                                                                                 |
+| `espidf`    | `httpd_register_err_handler(HTTPD_404_NOT_FOUND, ...)`, answering `GET` only                                                                                           |
 
 **Note:** `--spa` requires `index.html` or `index.htm` in the source directory — a warning is printed if it is missing.
 
@@ -582,7 +598,7 @@ Two behaviours worth knowing about:
 - **`Content-Length` is `0` on HEAD responses.** ESP-IDF's `httpd_resp_send()` derives `Content-Length` from the buffer it is given, and there is no way to override it, so a body-less response necessarily reports zero. Async reports `0` too, for consistency. This is technically at odds with RFC 9110 §8.6, which wants the length the `GET` _would_ have returned. In practice `curl -I` and uptime monitors read the status line, so it does not matter — but if you are diffing headers between `GET` and `HEAD`, that is the field that will differ.
 - **psychic returns `405 Method Not Allowed`** (with an `Allow: GET, HEAD` header) for `POST`/`PUT`/`DELETE` to a static file path. Previously such requests fell through psychic's 404 path and were answered by `defaultEndpoint` — i.e. `POST /app.js` served `index.html` with a `200`.
 
-For **webserver** and **espidf**, HEAD still returns `404`. Add it yourself next to the generated routes:
+**webserver** and **espidf** do not serve HEAD: webserver answers `404`, espidf `405`. Add it yourself next to the generated routes:
 
 ```cpp
 // Arduino WebServer — reuse the generated route's URI, send headers with no body
@@ -617,7 +633,7 @@ npx svelteesp32 -e psychic -s ./dist --maxsize=400k --maxgzipsize=150k --analyze
 Sample output:
 
 ```
-index.html                           Original  Gzip
+File                                 Original  Gzip
 ──────────────────────────────────── ────────  ────────
 assets/index-KwubEIf-.js             37.9kB    12.3kB
 assets/index-Soe6cpLA.css            31.7kB    5.2kB
@@ -660,7 +676,7 @@ npx svelteesp32 -e psychic -s ./dist -o ./esp32/svelteesp32.h --manifest
 # also writes ./esp32/svelteesp32.manifest.json
 ```
 
-The manifest records build metadata and per-file details for tooling and dashboards:
+The manifest records build metadata and per-file details for tooling and dashboards (`path` is relative to the source directory, `sha256` is the full 64-character hash, abridged here):
 
 ```json
 {
@@ -673,11 +689,12 @@ The manifest records build metadata and per-file details for tooling and dashboa
   "gzipSize": 51507,
   "files": [
     {
-      "path": "/assets/index-KwubEIf-.js",
+      "path": "assets/index-KwubEIf-.js",
       "mime": "text/javascript",
       "size": 38850,
       "gzipSize": 12547,
-      "isGzip": true
+      "isGzip": true,
+      "sha256": "387b88e345cc56ef…"
     }
   ]
 }
@@ -699,7 +716,7 @@ Catch configuration issues at compile time with generated defines:
 #endif
 ```
 
-**Available defines:** `SVELTEESP32_COUNT`, `SVELTEESP32_SIZE`, `SVELTEESP32_SIZE_GZIP`, `SVELTEESP32_FILE_*`, `SVELTEESP32_*_FILES`, and (psychic/espidf only) `SVELTEESP32_URI_HANDLERS`, `SVELTEESP32_MAX_URI_HANDLERS`
+**Available defines:** `SVELTEESP32_VERSION` (with `--version`), `SVELTEESP32_COUNT`, `SVELTEESP32_SIZE`, `SVELTEESP32_SIZE_GZIP`, `SVELTEESP32_FILE_*`, `SVELTEESP32_*_FILES`, and (psychic/espidf only) `SVELTEESP32_URI_HANDLERS`, `SVELTEESP32_MAX_URI_HANDLERS`
 
 ### Runtime File Manifest
 
@@ -713,7 +730,7 @@ for (size_t i = 0; i < SVELTEESP32_FILE_COUNT; i++) {
 }
 ```
 
-Each file entry includes: `path`, `size`, `gzipSize`, `etag`, `contentType`
+Each file entry includes: `path`, `size`, `gzipSize`, `etag`, `contentType`. `gzipSize` is `0` for a file embedded uncompressed, and `etag` is `NULL` when ETags are off (in `compiler` mode both follow your `-D` flags).
 
 ### Request Hook (Metrics & Logging)
 
@@ -726,37 +743,38 @@ extern "C" void SVELTEESP32_onFileServed(const char* path, int statusCode) {
 }
 ```
 
-Called for every response (200 = content served, 304 = cache hit).
+Called for every response (200 = content served, 304 = cache hit). Define your override in a `.cpp` file that does **not** include the generated header: a weak and a normal definition in the same translation unit are a redefinition error.
 
 ---
 
 ## CLI Reference
 
-| Option              | Description                                                                            | Default                 |
-| ------------------- | -------------------------------------------------------------------------------------- | ----------------------- |
-| `-s`                | Source folder with compiled web files                                                  | (required)              |
-| `-e`                | Web server engine (psychic/async/espidf/webserver)                                     | `psychic`               |
-| `-o`                | Output header file path                                                                | `svelteesp32.h`         |
-| `--etag`            | ETag caching (always/never/compiler)                                                   | `never`                 |
-| `--gzip`            | Gzip compression (always/never/compiler)                                               | `always`                |
-| `--created`         | Include creation timestamp in header                                                   | `false`                 |
-| `--exclude`         | Exclude files by glob pattern                                                          | (none)                  |
-| `--basepath`        | URL prefix for all routes                                                              | (none)                  |
-| `--maxsize`         | Max total uncompressed size (e.g., `400k`, `1m`)                                       | (none)                  |
-| `--maxgzipsize`     | Max total gzip size (e.g., `150k`, `500k`)                                             | (none)                  |
-| `--cachetime`       | Cache-Control max-age in seconds (all files)                                           | `0`                     |
-| `--cachetimehtml`   | max-age for HTML files (overrides `--cachetime`)                                       | (unset)                 |
-| `--cachetimeassets` | max-age for non-HTML files (overrides `--cachetime`)                                   | (unset)                 |
-| `--version`         | Version string in header                                                               | (none)                  |
-| `--define`          | C++ define prefix                                                                      | `SVELTEESP32`           |
-| `--espmethod`       | Init function name                                                                     | `initSvelteStaticFiles` |
-| `--config`          | Custom RC file path                                                                    | `.svelteesp32rc.json`   |
-| `--dryrun`          | Show route table + summary without writing output                                      | `false`                 |
-| `--analyze`         | Print per-file size table and budget status, no output written; exits 1 if over budget | `false`                 |
-| `--manifest`        | Write companion `.manifest.json` alongside the header                                  | `false`                 |
-| `--spa`             | Serve index.html for unmatched routes (SPA routing)                                    | `false`                 |
-| `--noindexcheck`    | Skip index.html validation                                                             | `false`                 |
-| `-h`                | Show help                                                                              |                         |
+| Option               | Description                                                                            | Default                 |
+| -------------------- | -------------------------------------------------------------------------------------- | ----------------------- |
+| `-s`, `--sourcepath` | Source folder with compiled web files                                                  | (required)              |
+| `-e`, `--engine`     | Web server engine (psychic/async/espidf/webserver)                                     | `psychic`               |
+| `-o`, `--outputfile` | Output header file path                                                                | `svelteesp32.h`         |
+| `--etag`             | ETag caching (always/never/compiler)                                                   | `never`                 |
+| `--gzip`             | Gzip compression (always/never/compiler)                                               | `always`                |
+| `--created`          | Include creation timestamp in header                                                   | `false`                 |
+| `--exclude`          | Exclude files by glob pattern                                                          | (none)                  |
+| `--basepath`         | URL prefix for all routes                                                              | (none)                  |
+| `--maxsize`          | Max total uncompressed size (e.g., `400k`, `1m`)                                       | (none)                  |
+| `--maxgzipsize`      | Max total gzip size (e.g., `150k`, `500k`)                                             | (none)                  |
+| `--cachetime`        | Cache-Control max-age in seconds (all files)                                           | `0`                     |
+| `--cachetimehtml`    | max-age for HTML files (overrides `--cachetime`)                                       | (unset)                 |
+| `--cachetimeassets`  | max-age for non-HTML files (overrides `--cachetime`)                                   | (unset)                 |
+| `--version <value>`  | Version string in header                                                               | (none)                  |
+| `--define`           | C++ define prefix                                                                      | `SVELTEESP32`           |
+| `--espmethod`        | Init function name                                                                     | `initSvelteStaticFiles` |
+| `--config`           | Custom RC file path                                                                    | `.svelteesp32rc.json`   |
+| `--dryrun`           | Show route table + summary without writing output                                      | `false`                 |
+| `--analyze`          | Print per-file size table and budget status, no output written; exits 1 if over budget | `false`                 |
+| `--manifest`         | Write companion `.manifest.json` alongside the header                                  | `false`                 |
+| `--spa`              | Serve index.html for unmatched routes (SPA routing)                                    | `false`                 |
+| `--noindexcheck`     | Skip index.html validation                                                             | `false`                 |
+| `-v`, `--version`    | Print the svelteesp32 version (without a value)                                        |                         |
+| `-h`, `--help`       | Show help                                                                              |                         |
 
 ---
 
@@ -872,7 +890,7 @@ platform = espressif32
 board = esp32dev
 framework = arduino
 lib_deps =
-    https://github.com/ESP32Async/ESPAsyncWebServer#v3.12.0
+    https://github.com/ESP32Async/ESPAsyncWebServer#v3.12.1
 extra_scripts = pre:scripts/build_frontend.py
 ```
 
@@ -942,7 +960,7 @@ void app_main(void) {
     config.max_uri_handlers = SVELTEESP32_MAX_URI_HANDLERS;  // already defined in the header, includes a safety margin
     httpd_handle_t server = NULL;
     httpd_start(&server, &config);
-    initSvelteStaticFiles(server);
+    ESP_ERROR_CHECK(initSvelteStaticFiles(server));
 }
 ```
 
@@ -962,7 +980,7 @@ Flash only. Data is stored in program memory (PROGMEM on ESP8266, const arrays o
 The text representation (comma-separated bytes) is larger than binary. Check `SVELTEESP32_SIZE_GZIP` for actual flash usage.
 
 **Does compilation take forever?**
-No. Large headers compile in seconds. The header is rewritten on every run, so PlatformIO recompiles it even when your frontend hasn't changed — run svelteesp32 at release time rather than on every UI iteration.
+No. Large headers compile in seconds, and a header whose content did not change is not rewritten. A new frontend build still means recompiling it, so run svelteesp32 at release time rather than on every UI iteration.
 
 **Can frontend and firmware teams work separately?**
 Absolutely. Frontend builds the app, runs svelteesp32, commits the header. Firmware team includes it and ships. Version sync via npm variables keeps everyone aligned.
@@ -980,11 +998,11 @@ npm run fix          # Fix formatting & linting
 npm run all          # All of the above, in the order CI runs them
 ```
 
-The unit tests assert on the generated header as a string, so they cannot catch a C++ compile error. The PlatformIO demo builds are what feed the generated code to a real compiler — run them after changing any engine generator (requires a local [PlatformIO](https://platformio.org/) install):
+Most unit tests assert on the generated header as a string; one syntax-checks the library-independent part with your host C/C++ compiler (skipped if none is found). Only the PlatformIO demo builds compile the handler code against the real libraries — run them after changing any engine generator (requires a local [PlatformIO](https://platformio.org/) install):
 
 ```bash
-npm run test:esp32     # 27 environments: async / psychic / webserver × 9 ETag+gzip variants
-npm run test:esp32idf  # 10 environments: ESP-IDF, including the --spa / --basepath build
+npm run test:esp32     # 30 environments: async / psychic / webserver × 10 ETag+gzip variants
+npm run test:esp32idf  # 11 environments: ESP-IDF, including the --spa / --basepath build
 ```
 
 ---

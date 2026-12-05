@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import type { ICopyFilesArguments } from '../../src/commandLine';
@@ -60,6 +62,11 @@ describe('computeRouteCount (issue #120)', () => {
     expect(computeRouteCount(sourcesWithIndex, 'webserver', '', false)).toBe(3);
   });
 
+  it('espidf/webserver: also counts the trailing-slash route under a base path', () => {
+    expect(computeRouteCount(sourcesWithIndex, 'espidf', '/ui', false)).toBe(4);
+    expect(computeRouteCount(sourcesWithIndex, 'webserver', '/ui', false)).toBe(4);
+  });
+
   it('espidf/async/webserver: adds one more handler for the SPA catch-all', () => {
     expect(computeRouteCount(sourcesWithIndex, 'espidf', '', true)).toBe(4);
   });
@@ -74,9 +81,9 @@ describe('computeRouteCount (issue #120)', () => {
   });
 
   it('psychic: counts the extra default-route and SPA catch-all only when basePath is set', () => {
-    expect(computeRouteCount(sourcesWithIndex, 'psychic', '/ui', false)).toBe(3);
+    expect(computeRouteCount(sourcesWithIndex, 'psychic', '/ui', false)).toBe(4);
     // the SPA catch-all is registered once for HTTP_GET and once for HTTP_HEAD
-    expect(computeRouteCount(sourcesWithIndex, 'psychic', '/ui', true)).toBe(5);
+    expect(computeRouteCount(sourcesWithIndex, 'psychic', '/ui', true)).toBe(6);
   });
 });
 
@@ -154,8 +161,8 @@ describe('cppCode', () => {
       // basePath set: index.html gets its own route AND a basePath default route (+1 vs. the no-basePath case)
       const result = getCppCode(sources, mockFilesByExtension, { ...mockOptions, basePath: '/ui' });
 
-      expect(result).toContain('#define SVELTEESP32_URI_HANDLERS 3');
-      expect(result).toContain('#define SVELTEESP32_MAX_URI_HANDLERS 8');
+      expect(result).toContain('#define SVELTEESP32_URI_HANDLERS 4');
+      expect(result).toContain('#define SVELTEESP32_MAX_URI_HANDLERS 9');
     });
 
     it('should count the extra SPA catch-all for URI_HANDLERS/MAX_URI_HANDLERS when spa and basePath are set (issue #120)', () => {
@@ -166,8 +173,8 @@ describe('cppCode', () => {
 
       const result = getCppCode(sources, mockFilesByExtension, { ...mockOptions, basePath: '/ui', spa: true });
 
-      expect(result).toContain('#define SVELTEESP32_URI_HANDLERS 5');
-      expect(result).toContain('#define SVELTEESP32_MAX_URI_HANDLERS 10');
+      expect(result).toContain('#define SVELTEESP32_URI_HANDLERS 6');
+      expect(result).toContain('#define SVELTEESP32_MAX_URI_HANDLERS 11');
     });
 
     it('should generate file defines for each source', () => {
@@ -651,7 +658,7 @@ describe('cppCode', () => {
       });
 
       // When etag is 'compiler', we still reference the etag variable (it exists conditionally)
-      expect(result).toContain('etag_index_html,');
+      expect(result).toContain('SVELTEESP32_ETAG_REF(etag_index_html),');
     });
   });
 
@@ -1443,5 +1450,29 @@ describe('a file that does not compress', () => {
     const result = getCppCode(gzipped, mockFilesByExtension, { ...mockOptions, engine: 'async' });
 
     expect(result).toContain('Content-Encoding');
+  });
+});
+
+describe('header hygiene', () => {
+  const sources: CppCodeSources = [createMockSource('index.html', '<html></html>')];
+
+  it.each(['psychic', 'async', 'espidf', 'webserver'] as const)('%s emits an include guard', (engine) => {
+    expect(getCppCode(sources, [], { ...mockOptions, engine })).toContain('#pragma once');
+  });
+
+  it('does not leak an absolute source path into the config comment', () => {
+    const result = getCppCode(sources, [], { ...mockOptions, sourcepath: path.resolve('web/dist') });
+    expect(result).toContain(`sourcepath=${path.join('web', 'dist')} `);
+    expect(result).not.toContain(process.cwd());
+  });
+
+  it('reports no gzip size in the manifest when nothing is compressed', () => {
+    const result = getCppCode(sources, [], { ...mockOptions, gzip: 'never' });
+    expect(result).toContain('{ "/index.html", 13, 0, etag_index_html, "text/html" }');
+  });
+
+  it('makes the manifest gzip size follow the macro in compiler mode', () => {
+    const result = getCppCode(sources, [], { ...mockOptions, gzip: 'compiler' });
+    expect(result).toContain('{ "/index.html", 13, SVELTEESP32_GZIP_SIZE(7), etag_index_html, "text/html" }');
   });
 });

@@ -3,7 +3,6 @@ import typescriptEslint from '@typescript-eslint/eslint-plugin';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import prettierConfig from 'eslint-config-prettier';
 import simpleImportSort from 'eslint-plugin-simple-import-sort';
-import unicorn from 'eslint-plugin-unicorn';
 import globals from 'globals';
 
 export default defineConfig([
@@ -29,7 +28,6 @@ export default defineConfig([
   js.configs.recommended,
   ...typescriptEslint.configs['flat/recommended'],
   prettierConfig,
-  unicorn.configs.recommended,
   {
     files: ['test/fixtures/**/*.js'],
     languageOptions: {
@@ -54,19 +52,6 @@ export default defineConfig([
       curly: ['error', 'multi'],
       'simple-import-sort/imports': 'error',
       'simple-import-sort/exports': 'error',
-      'unicorn/filename-case': 'off',
-      'unicorn/no-process-exit': 'off',
-      'unicorn/switch-case-braces': 'off',
-      'unicorn/no-array-reduce': 'off',
-      'unicorn/prefer-global-this': 'off',
-      'unicorn/no-nested-ternary': 'off',
-      'unicorn/prefer-module': 'off',
-      'unicorn/max-nested-calls': 'off',
-      'unicorn/try-complexity': 'off',
-      'unicorn/prefer-dispose': 'off',
-      'unicorn/prefer-temporal': 'off',
-      'unicorn/prefer-minimal-ternary': 'off',
-      'unicorn/no-break-in-nested-loop': 'off',
       'no-alert': 'error',
       'no-debugger': 'error',
       '@typescript-eslint/consistent-type-imports': [

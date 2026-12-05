@@ -364,3 +364,65 @@ describe('vitePlugin', () => {
     });
   });
 });
+
+const runPlugin = async (
+  plugin: ReturnType<typeof svelteESP32>,
+  config: { root?: string; build: { outDir: string } }
+) => {
+  const { runPipeline } = await import('../../src/pipeline');
+  plugin.configResolved(config);
+  plugin.closeBundle();
+  return vi.mocked(runPipeline).mock.calls[0]?.[0];
+};
+
+describe('vitePlugin configuration handling', () => {
+  const projectRoot = path.resolve('/project/web');
+  const rootConfig = { root: projectRoot, build: { outDir: 'dist' } };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(loadRcFileConfig).mockReturnValue({});
+    vi.mocked(existsSync).mockReturnValue(true);
+  });
+
+  it('applies a size budget given as a string from a JavaScript config', async () => {
+    vi.mocked(validateRcConfig).mockImplementationOnce((config) => {
+      (config as Record<string, unknown>)['maxsize'] = 409_600;
+      return config as ReturnType<typeof validateRcConfig>;
+    });
+    const options = await runPlugin(svelteESP32({ output: 'o.h', maxsize: '400k' as unknown as number }), mockConfig);
+    expect(options?.maxSize).toBe(409_600);
+  });
+
+  it('falls back to an RC file in the Vite root and resolves its paths there', async () => {
+    vi.mocked(existsSync).mockImplementation((p) => String(p).startsWith(projectRoot));
+    vi.mocked(loadRcFileConfig).mockReturnValue({ outputfile: '../fw/web.h' });
+    const options = await runPlugin(svelteESP32(), rootConfig);
+    expect(loadRcFileConfig).toHaveBeenCalledWith(path.join(projectRoot, '.svelteesp32rc.json'));
+    expect(options?.outputfile).toBe(path.resolve(projectRoot, '../fw/web.h'));
+  });
+
+  it('resolves an explicit relative RC path against the Vite root when only the file there exists', async () => {
+    vi.mocked(existsSync).mockImplementation((p) => String(p).startsWith(projectRoot));
+    vi.mocked(loadRcFileConfig).mockReturnValue({ outputfile: 'web.h', sourcepath: 'build' });
+    const options = await runPlugin(svelteESP32('custom.json'), rootConfig);
+    expect(loadRcFileConfig).toHaveBeenCalledWith(path.join(projectRoot, 'custom.json'));
+    expect(options?.sourcepath).toBe(path.join(projectRoot, 'build'));
+  });
+
+  it('prefers an RC file in the working directory, as before', async () => {
+    vi.mocked(loadRcFileConfig).mockReturnValue({ outputfile: 'web.h' });
+    const options = await runPlugin(svelteESP32(), rootConfig);
+    expect(loadRcFileConfig).toHaveBeenCalledWith(undefined);
+    expect(options?.outputfile).toBe(path.resolve('web.h'));
+  });
+
+  it.each([
+    ['dryrun', 'dryRun'],
+    ['analyze', 'analyze']
+  ] as const)('honours %s from the RC file', async (key, property) => {
+    vi.mocked(loadRcFileConfig).mockReturnValue({ outputfile: 'o.h', [key]: 'true' });
+    const options = await runPlugin(svelteESP32(), mockConfig);
+    expect(options?.[property]).toBe(true);
+  });
+});

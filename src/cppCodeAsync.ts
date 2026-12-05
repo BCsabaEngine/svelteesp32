@@ -1,6 +1,8 @@
 import type { TemplateData, TransformedSource } from './cppCode';
 import {
   cacheCtrl,
+  cString,
+  defaultUris,
   gateEtag,
   gateGzip,
   genCacheHeaders,
@@ -78,26 +80,24 @@ export const genAsyncCpp = (d: TemplateData): string => {
     '// Http Handlers',
     `void ${d.methodName}(AsyncWebServer * server) {`
   ];
+  const route = (uri: string, source: TransformedSource): string[] => [
+    `  server->on("${uri}", HTTP_GET | HTTP_HEAD, [](AsyncWebServerRequest * request) {`,
+    genAsyncHandlerBody(d, source, uri),
+    `  });`
+  ];
+  const defaultRoutes: string[] = [];
   for (const source of d.sources) {
-    const path = `${d.basePath}/${source.filename}`;
-    const defaultPath = d.basePath || '/';
-    lines.push(
-      '//',
-      `// ${source.filename}`,
-      `  server->on("${path}", HTTP_GET | HTTP_HEAD, [](AsyncWebServerRequest * request) {`,
-      genAsyncHandlerBody(d, source, path),
-      `  });`
-    );
+    lines.push('//', `// ${source.filename}`, ...route(cString(`${d.basePath}/${source.filename}`), source));
     if (source.isDefault)
-      lines.push(
-        `  server->on("${defaultPath}", HTTP_GET | HTTP_HEAD, [](AsyncWebServerRequest * request) {`,
-        genAsyncHandlerBody(d, source, defaultPath),
-        `  });`
-      );
+      for (const uri of defaultUris('async', d.basePath))
+        defaultRoutes.push('//', `// ${source.filename} (default route)`, ...route(uri, source));
   }
+  // The default routes come last: server->on("/ui") also matches everything below "/ui/", and the
+  // first matching handler wins, so registered any earlier it would swallow the files that follow.
+  lines.push(...defaultRoutes);
   if (d.spa && d.spaSource) {
     const source = d.spaSource;
-    const path = `${d.basePath}/${source.filename}`;
+    const path = cString(`${d.basePath}/${source.filename}`);
     lines.push(
       '//',
       `// SPA catch-all: unmatched routes serve ${source.filename}`,

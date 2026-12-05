@@ -233,6 +233,22 @@ describe('doctor formatFindings', () => {
   });
 });
 
+describe('percent-encoded references', () => {
+  it('resolves them to the file they name', () => {
+    const files = makeFiles({
+      'index.html': html('<img src="my%20photo.png"><img src="/%C3%A1.png">'),
+      'my photo.png': 'x',
+      'á.png': 'y'
+    });
+    expect(runChecks(files, options())).toEqual([]);
+  });
+
+  it('still reports a reference with a malformed escape', () => {
+    const files = makeFiles({ 'index.html': html('<img src="100%.png">') });
+    expect(checksOf(runChecks(files, options()))).toEqual(['error:basepath']);
+  });
+});
+
 describe('doctor main', () => {
   const originalArgv = process.argv;
   const originalExit = process.exit;
@@ -272,6 +288,17 @@ describe('doctor main', () => {
   it('exits 1 on errors', async () => {
     await expect(runMain(makeFiles({ 'a.js': 'x' }))).rejects.toThrow('exit');
     expect(process.exit).toHaveBeenCalledWith(1);
+  });
+
+  it('reports an argument error as a message instead of a stack trace', async () => {
+    vi.doMock('../../src/commandLine', () => ({
+      parseArguments: () => {
+        throw new Error('Unknown flag: --nope');
+      }
+    }));
+    const { main } = await import('../../src/doctor');
+    expect(() => main()).toThrow('exit');
+    expect(console.error).toHaveBeenCalledWith('Unknown flag: --nope');
   });
 
   it('lets warnings pass unless --strict', async () => {

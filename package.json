@@ -1,7 +1,7 @@
 {
   "name": "svelteesp32",
-  "version": "3.3.1",
-  "description": "Convert Svelte (or any frontend) JS application to serve it from ESP32 webserver (PsychicHttp)",
+  "version": "3.4.0",
+  "description": "Convert Svelte (or any frontend) JS application to serve it from an ESP32/ESP8266 web server (PsychicHttp, ESPAsyncWebServer, Arduino WebServer, ESP-IDF)",
   "author": "BCsabaEngine",
   "license": "MIT",
   "type": "commonjs",
@@ -18,7 +18,7 @@
   },
   "main": "./dist/index.js",
   "engines": {
-    "node": ">=22",
+    "node": ">=24",
     "npm": ">=10"
   },
   "files": [
@@ -39,9 +39,9 @@
   },
   "homepage": "https://github.com/BCsabaEngine/svelteesp32",
   "scripts": {
-    "dev:async": "nodemon src/index.ts -- -e async -s ./demo/svelte/dist -o ./demo/esp32/include/svelteesp32.h --etag=always --gzip=always --cachetime=86400 --version=v$npm_package_version",
-    "dev:psychic": "nodemon src/index.ts -- -e psychic -s ./demo/svelte/dist -o ./demo/esp32/include/svelteesp32.h --etag=never --gzip=never --version=v$npm_package_version",
-    "dev:webserver": "nodemon src/index.ts -- -e webserver -s ./demo/svelte/dist -o ./demo/esp32/include/svelteesp32.h --etag=always --gzip=always --cachetime=86400 --version=v$npm_package_version",
+    "dev:async": "tsx watch src/index.ts -e async -s ./demo/svelte/dist -o ./demo/esp32/include/svelteesp32.h --etag=always --gzip=always --cachetime=86400 --version=v$npm_package_version",
+    "dev:psychic": "tsx watch src/index.ts -e psychic -s ./demo/svelte/dist -o ./demo/esp32/include/svelteesp32.h --etag=never --gzip=never --version=v$npm_package_version",
+    "dev:webserver": "tsx watch src/index.ts -e webserver -s ./demo/svelte/dist -o ./demo/esp32/include/svelteesp32.h --etag=always --gzip=always --cachetime=86400 --version=v$npm_package_version",
     "dev:init": "tsx src/cliInit.mts",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -74,23 +74,19 @@
   ],
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/node": "^22.20.1",
-    "@types/picomatch": "^4.0.3",
-    "@typescript-eslint/eslint-plugin": "^8.73.0",
-    "@typescript-eslint/parser": "^8.73.0",
-    "@vitest/coverage-v8": "^5.1.1",
-    "eslint": "^10.15.0",
-    "eslint-config-prettier": "^10.1.8",
+    "@types/node": "^24.19.4",
+    "@typescript-eslint/eslint-plugin": "^8.74.0",
+    "@typescript-eslint/parser": "^8.74.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-simple-import-sort": "^14.0.0",
-    "eslint-plugin-unicorn": "^75.0.0",
-    "globals": "^17.14.0",
+    "globals": "^17.15.0",
     "memfs": "^4.80.1",
-    "nodemon": "^3.1.14",
-    "prettier": "^3.10.1",
-    "ts-node": "^10.9.2",
+    "prettier": "^3.10.2",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "peerDependencies": {
     "vite": ">=5"

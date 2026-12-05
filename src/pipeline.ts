@@ -1,11 +1,18 @@
-/* eslint-disable unicorn/prefer-string-replace-all */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 import type { ICopyFilesArguments } from './commandLine';
 import { greenLog, redLog, yellowLog } from './consoleColor';
-import { type CppCodeSource, type CppCodeSources, type ExtensionGroups, getCppCode } from './cppCode';
+import {
+  type CppCodeSource,
+  type CppCodeSources,
+  defaultUris,
+  type ExtensionGroups,
+  findDefaultSource,
+  getCppCode,
+  routeName
+} from './cppCode';
 import { getIdentifierCollisionError, getSizeBudgetExceededError, type IdentifierCollision } from './errorMessages';
 import { getFiles } from './file';
 
@@ -136,10 +143,12 @@ const createSourceEntry = (
   sha256
 });
 
+// The extension becomes part of a define name, so it is sanitized like a data name
 const updateExtensionGroup = (filesByExtension: ExtensionGroups, extension: string): void => {
-  const group = filesByExtension.find((fe) => fe.extension === extension);
+  const identifier = extension.replace(/\W/g, '_');
+  const group = filesByExtension.find((fe) => fe.extension === identifier);
   if (group) group.count += 1;
-  else filesByExtension.push({ extension, count: 1 });
+  else filesByExtension.push({ extension: identifier, count: 1 });
 };
 
 const sizeCellFor = (s: CppCodeSource): string => {
@@ -160,16 +169,21 @@ const formatDryRunRoutes = (
 ): string => {
   if (sources.length === 0) return '  (no files)';
 
-  const defaultSource = sources.find((s) => s.filename === 'index.html' || s.filename === 'index.htm');
+  const defaultSource = findDefaultSource(sources);
 
   type RouteRow = { url: string; mime: string; sizeCell: string; tag: string };
   const spaUrl = engine === 'psychic' && basePath ? `${basePath}/*` : '(SPA catch-all)';
   const rows: RouteRow[] = [
     ...(defaultSource
-      ? [{ url: basePath || '/', mime: defaultSource.mime, sizeCell: sizeCellFor(defaultSource), tag: '[default]' }]
+      ? defaultUris(engine, basePath).map((url) => ({
+          url,
+          mime: defaultSource.mime,
+          sizeCell: sizeCellFor(defaultSource),
+          tag: '[default]'
+        }))
       : []),
     ...sources.map((source) => ({
-      url: `${basePath}/${source.filename}`,
+      url: `${basePath}/${routeName(engine, source.filename)}`,
       mime: source.mime,
       sizeCell: sizeCellFor(source),
       tag: source.isGzip ? '' : '[no gzip]'
@@ -408,14 +422,18 @@ export function runPipeline(options: ICopyFilesArguments): void {
   }
 
   const cppFile = getCppCode(sources, filesByExtension, options, summary);
-  mkdirSync(path.normalize(path.dirname(options.outputfile)), { recursive: true });
-  writeFileSync(options.outputfile, cppFile, { flush: true, encoding: 'utf8' });
+  // Leaving an identical header alone keeps its mtime, so the firmware build has nothing to redo
+  const isUnchanged = existsSync(options.outputfile) && readFileSync(options.outputfile, 'utf8') === cppFile;
+  if (!isUnchanged) {
+    mkdirSync(path.normalize(path.dirname(options.outputfile)), { recursive: true });
+    writeFileSync(options.outputfile, cppFile, { flush: true, encoding: 'utf8' });
+  }
 
   console.log(
     `${summary.filecount} files, ${formatSize(summary.size)} original size, ${formatSize(summary.gzipsize)} gzip size`
   );
 
-  console.log(`${options.outputfile} ${formatSize(cppFile.length)} size`);
+  console.log(`${options.outputfile} ${formatSize(cppFile.length)} size${isUnchanged ? ' (unchanged)' : ''}`);
 
   if (!options.manifest) return;
 

@@ -1,5 +1,5 @@
 {
-  "_comment": "This RC file demonstrates npm variable interpolation. Variables like $npm_package_version are replaced with values from package.json in the same directory.",
+  "$schema": "./svelteesp32.schema.json",
   "engine": "psychic",
   "sourcepath": "./demo/svelte/dist",
   "outputfile": "./output.h",

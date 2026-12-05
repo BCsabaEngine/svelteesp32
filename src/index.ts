@@ -1,11 +1,11 @@
 import { existsSync, statSync } from 'node:fs';
 
-import { parseArguments } from './commandLine';
 import { getSourcepathNotFoundError } from './errorMessages';
+import { parseOrExit } from './parseOrExit';
 import { OverBudgetError, runPipeline } from './pipeline';
 
 export function main(): void {
-  const commandLine = parseArguments();
+  const commandLine = parseOrExit();
 
   if (!existsSync(commandLine.sourcepath)) {
     console.error(getSourcepathNotFoundError(commandLine.sourcepath, 'not_found'));

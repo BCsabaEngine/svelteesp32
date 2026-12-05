@@ -12,12 +12,16 @@ vi.mock('node:fs', () => ({
 }));
 
 vi.mock('node:child_process', () => ({
-  spawnSync: vi.fn()
+  spawnSync: vi.fn(() => ({ status: 0 }))
 }));
 
 vi.mock('node:readline/promises', () => ({
   createInterface: vi.fn()
 }));
+
+const answerWith = (question: ReturnType<typeof vi.fn>, ...answers: string[]): void => {
+  for (const value of answers) question.mockResolvedValueOnce(value);
+};
 
 describe('initCommand', () => {
   const originalArgv = process.argv;
@@ -170,7 +174,7 @@ describe('initCommand', () => {
 
       await runInit();
 
-      expect(vi.mocked(childProcess.spawnSync)).toHaveBeenCalledWith('node', ['/fake/bin/index.js'], {
+      expect(vi.mocked(childProcess.spawnSync)).toHaveBeenCalledWith(process.execPath, ['/fake/bin/index.js'], {
         stdio: 'inherit'
       });
     });
@@ -231,6 +235,32 @@ describe('initCommand', () => {
 
       const writePath = vi.mocked(fs.writeFileSync).mock.calls[0]?.[0] as string;
       expect(writePath).toContain('.svelteesp32rc.json');
+    });
+  });
+
+  describe('feedback', () => {
+    afterEach(() => {
+      process.exitCode = 0;
+      vi.restoreAllMocks();
+    });
+
+    it('warns when an answer is replaced by the default', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      answerWith(mockRl.question, 'asnyc', '', '', 'sometimes', 'n');
+
+      await runInit();
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'asnyc'"));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'sometimes'"));
+    });
+
+    it('propagates the exit code of the follow-up run', async () => {
+      vi.mocked(childProcess.spawnSync).mockReturnValueOnce({ status: 3 } as ReturnType<typeof childProcess.spawnSync>);
+      answerWith(mockRl.question, '', '', '', '', 'y');
+
+      await runInit();
+
+      expect(process.exitCode).toBe(3);
     });
   });
 });

@@ -5,7 +5,7 @@
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "sourceMap": false,
-    "removeComments": true,
+    "removeComments": false,
     "importHelpers": false,
     "declaration": true,
     "declarationMap": false,

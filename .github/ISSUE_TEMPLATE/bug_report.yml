@@ -47,7 +47,7 @@ body:
     id: version
     attributes:
       label: svelteesp32 version
-      placeholder: e.g. 3.2.1 (see `npx svelteesp32 --version` or your package.json)
+      placeholder: e.g. 3.4.0 (see `npx svelteesp32 --version` or your package.json)
     validations:
       required: true
 
@@ -55,8 +55,8 @@ body:
     id: node-version
     attributes:
       label: Node.js version
-      description: Run `node --version`. This project requires Node.js >= 22.
-      placeholder: e.g. v22.4.0
+      description: Run `node --version`. This project requires Node.js >= 24.
+      placeholder: e.g. v24.4.0
     validations:
       required: true
 

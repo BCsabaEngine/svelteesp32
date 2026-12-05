@@ -4,14 +4,22 @@ on:
   push:
     branches-ignore:
       - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
 
 jobs:
   check:
     name: Source Revision
+    # Same-repository branches are already covered by push; this keeps pull_request to forks
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [26.x, 24.x, 22.x]
+        node-version: [26.x, 24.x]
 
     steps:
       - uses: actions/checkout@v7
