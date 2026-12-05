@@ -4,7 +4,6 @@ import typescriptEslint from '@typescript-eslint/eslint-plugin';
 import tsParser from '@typescript-eslint/parser';
 import simpleImportSort from 'eslint-plugin-simple-import-sort';
 import svelte from 'eslint-plugin-svelte';
-import unicorn from 'eslint-plugin-unicorn';
 import globals from 'globals';
 import parser from 'svelte-eslint-parser';
 
@@ -33,7 +32,6 @@ export default [
 	},
 	...compat.extends('eslint:recommended', 'plugin:@typescript-eslint/recommended', 'prettier'),
 	...svelte.configs.recommended,
-	unicorn.configs.recommended,
 	{
 		plugins: {
 			'@typescript-eslint': typescriptEslint,
@@ -58,9 +56,6 @@ export default [
 		rules: {
 			'simple-import-sort/imports': 'error',
 			'simple-import-sort/exports': 'error',
-			'unicorn/filename-case': 'off',
-			'unicorn/prefer-global-this': 'off',
-			'unicorn/no-top-level-assignment-in-function': 'off',
 			'no-alert': 'error',
 			'no-console': 'error',
 			'no-debugger': 'error'
