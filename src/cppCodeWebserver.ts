@@ -1,6 +1,8 @@
 import type { TemplateData, TransformedSource } from './cppCode';
 import {
   cacheCtrl,
+  cString,
+  defaultUris,
   gateEtag,
   gateGzip,
   genCacheHeaders,
@@ -8,7 +10,8 @@ import {
   genDataArrays,
   genEtagArrays,
   genHook,
-  genManifest
+  genManifest,
+  routeName
 } from './cppCode';
 
 const genWebserverHandlerBody = (d: TemplateData, source: TransformedSource, path: string): string => {
@@ -84,26 +87,21 @@ export const genWebserverCpp = (d: TemplateData): string => {
     // server->collectHeaders(...) call re-initialises the list and would disable ETag again.
     gateEtag(d, `  server->collectAllHeaders();`)
   ];
+  const route = (uri: string, path: string, source: TransformedSource): string[] => [
+    `  server->on("${uri}", HTTP_GET, [server]() {`,
+    genWebserverHandlerBody(d, source, path),
+    `  });`
+  ];
   for (const source of d.sources) {
-    const path = `${d.basePath}/${source.filename}`;
-    const defaultPath = d.basePath || '/';
-    lines.push(
-      '//',
-      `// ${source.filename}`,
-      `  server->on("${path}", HTTP_GET, [server]() {`,
-      genWebserverHandlerBody(d, source, path),
-      `  });`
-    );
+    const uri = `${d.basePath}/${routeName('webserver', source.filename)}`;
+    lines.push('//', `// ${source.filename}`, ...route(uri, cString(`${d.basePath}/${source.filename}`), source));
     if (source.isDefault)
-      lines.push(
-        `  server->on("${defaultPath}", HTTP_GET, [server]() {`,
-        genWebserverHandlerBody(d, source, defaultPath),
-        `  });`
-      );
+      for (const defaultUri of defaultUris('webserver', d.basePath))
+        lines.push(...route(defaultUri, defaultUri, source));
   }
   if (d.spa && d.spaSource) {
     const source = d.spaSource;
-    const path = `${d.basePath}/${source.filename}`;
+    const path = cString(`${d.basePath}/${source.filename}`);
     lines.push(
       '//',
       `// SPA catch-all: unmatched routes serve ${source.filename}`,

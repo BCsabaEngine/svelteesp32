@@ -108,6 +108,8 @@ function coerceBool(value: boolean | 'true' | 'false' | undefined): boolean | un
 // different value types: RC booleans may arrive as "true"/"false" strings, plugin options are real
 // booleans. coerceBool accepts both, so one builder covers the two modes and they cannot drift.
 type ConfigSource = Omit<SvelteESP32PluginOptions, 'output' | 'created' | 'noindexcheck' | 'spa' | 'manifest'> & {
+  dryrun?: boolean | 'true' | 'false';
+  analyze?: boolean | 'true' | 'false';
   created?: boolean | 'true' | 'false';
   noindexcheck?: boolean | 'true' | 'false';
   spa?: boolean | 'true' | 'false';
@@ -142,6 +144,8 @@ function buildArguments(
     noIndexCheck: coerceBool(source.noindexcheck),
     spa: coerceBool(source.spa),
     manifest: coerceBool(source.manifest),
+    dryRun: coerceBool(source.dryrun),
+    analyze: coerceBool(source.analyze),
     maxSize: source.maxsize,
     maxGzipSize: source.maxgzipsize
   };
@@ -151,6 +155,27 @@ function buildArguments(
 function requireSourceDirectory(sourcepath: string): string {
   if (!existsSync(sourcepath)) throw new Error(`sourcepath does not exist: ${path.resolve(sourcepath)}`);
   return sourcepath;
+}
+
+const RC_FILENAMES = ['.svelteesp32rc.json', '.svelteesp32rc'];
+
+// The working directory wins, as it always has. The Vite root (--root, monorepos) is the fallback, and
+// relative paths inside an RC file found there are resolved against that root.
+function locateRcFile(
+  rcPath: string | undefined,
+  root: string | undefined
+): { rcPath?: string; baseDirectory: string } {
+  const here = { rcPath, baseDirectory: '' };
+  if (!root) return here;
+
+  if (rcPath !== undefined) {
+    const inRoot = path.resolve(root, rcPath);
+    return !existsSync(path.resolve(rcPath)) && existsSync(inRoot) ? { rcPath: inRoot, baseDirectory: root } : here;
+  }
+
+  if (RC_FILENAMES.some((name) => existsSync(path.resolve(name)))) return here;
+  const found = RC_FILENAMES.map((name) => path.join(root, name)).find((candidate) => existsSync(candidate));
+  return found ? { rcPath: found, baseDirectory: root } : here;
 }
 
 /**
@@ -165,6 +190,7 @@ Call with an options object to configure entirely from the plugin — the RC fil
 */
 export function svelteESP32(optionsOrRcPath?: SvelteESP32PluginOptions | string): VitePlugin {
   let outDirectory = 'dist';
+  let viteRoot: string | undefined;
 
   return {
     name: 'svelteesp32',
@@ -178,6 +204,7 @@ export function svelteESP32(optionsOrRcPath?: SvelteESP32PluginOptions | string)
     enforce: 'post',
 
     configResolved(config: ResolvedViteConfig): void {
+      viteRoot = config.root;
       // Vite resolves outDir against its root, which is not necessarily process.cwd() (--root, monorepos)
       outDirectory = config.root ? path.resolve(config.root, config.build.outDir) : config.build.outDir;
     },
@@ -187,14 +214,16 @@ export function svelteESP32(optionsOrRcPath?: SvelteESP32PluginOptions | string)
 
       if (optionsOrRcPath === undefined || typeof optionsOrRcPath === 'string') {
         // RC file mode — load config exclusively from the RC file
-        const rcPath = optionsOrRcPath;
+        const { rcPath, baseDirectory } = locateRcFile(optionsOrRcPath, viteRoot);
         const rcConfig: Partial<IRcFileConfig> = loadRcFileConfig(rcPath);
 
         const rawOutput = rcConfig.outputfile;
         if (!rawOutput) throw new Error('output is required — specify outputfile in the RC file (.svelteesp32rc.json)');
-        const outputfile = path.resolve(rawOutput);
+        const outputfile = path.resolve(baseDirectory, rawOutput);
 
-        const sourcepath = requireSourceDirectory(rcConfig.sourcepath ?? outDirectory);
+        const rcSourcepath =
+          baseDirectory && rcConfig.sourcepath ? path.resolve(baseDirectory, rcConfig.sourcepath) : rcConfig.sourcepath;
+        const sourcepath = requireSourceDirectory(rcSourcepath ?? outDirectory);
         const rawBasepath = rcConfig.basepath ?? '';
         const basePath = validateBasePath(rawBasepath);
 
@@ -215,17 +244,19 @@ export function svelteESP32(optionsOrRcPath?: SvelteESP32PluginOptions | string)
           throw new Error('output is required — specify it as a plugin option or use svelteESP32() for RC file mode');
         const outputfile = path.resolve(rawOutput);
 
-        // Same checks the RC file gets; `output` is plugin-only, so it stays out of the RC validator
-        validateRcConfig(
-          Object.fromEntries(Object.entries(options).filter(([key]) => key !== 'output')),
-          'plugin options'
-        );
+        // Same checks the RC file gets; `output` is plugin-only, so it stays out of the RC validator.
+        // The validator normalizes values in place ('400k' → bytes), so this copy is what gets used.
+        const checked = Object.fromEntries(Object.entries(options).filter(([key]) => key !== 'output'));
+        validateRcConfig(checked, 'plugin options');
 
         const sourcepath = requireSourceDirectory(options.sourcepath ?? outDirectory);
         const rawBasepath = options.basepath ?? '';
         const basePath = validateBasePath(rawBasepath);
 
-        options_ = buildArguments(options, { configSource: 'vite', sourcepath, outputfile, basePath });
+        options_ = buildArguments(
+          { ...options, ...(checked as ConfigSource) },
+          { configSource: 'vite', sourcepath, outputfile, basePath }
+        );
       }
 
       runPipeline(options_);

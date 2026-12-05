@@ -38,6 +38,7 @@ export async function runInit(): Promise<void> {
     const engineAnswerRaw = await rl.question(`Engine (${ENGINES.join('|')}) [psychic]: `);
     const engineAnswer = engineAnswerRaw.trim();
     const engine: Engine = isEngine(engineAnswer) ? engineAnswer : 'psychic';
+    if (engineAnswer && engineAnswer !== engine) console.warn(`Unknown engine '${engineAnswer}', using '${engine}'`);
 
     const sourcepathAnswerRaw = await rl.question('Source path (compiled web app dist folder) [./dist]: ');
     const sourcepath = sourcepathAnswerRaw.trim() || './dist';
@@ -48,6 +49,7 @@ export async function runInit(): Promise<void> {
     const etagAnswerRaw = await rl.question(`ETag (${TRISTATES.join('|')}) [always]: `);
     const etagAnswer = etagAnswerRaw.trim();
     const etag: TriState = isTriState(etagAnswer) ? etagAnswer : 'always';
+    if (etagAnswer && etagAnswer !== etag) console.warn(`Unknown ETag mode '${etagAnswer}', using '${etag}'`);
 
     const config = { $schema: RC_SCHEMA_PATH, engine, sourcepath, outputfile, etag, gzip: 'always' };
 
@@ -57,7 +59,10 @@ export async function runInit(): Promise<void> {
     const runAnswerRaw = await rl.question('\nWould you like to run svelteesp32 now? (Y/n): ');
     if (runAnswerRaw.trim().toLowerCase() !== 'n') {
       const binaryPath = process.argv[1];
-      if (binaryPath) spawnSync('node', [binaryPath], { stdio: 'inherit' });
+      if (binaryPath) {
+        const { status } = spawnSync(process.execPath, [binaryPath], { stdio: 'inherit' });
+        if (status !== 0) process.exitCode = status ?? 1;
+      }
     }
   } finally {
     rl.close();

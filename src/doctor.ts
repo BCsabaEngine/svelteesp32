@@ -3,10 +3,10 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 import type { ICopyFilesArguments } from './commandLine';
-import { parseArguments } from './commandLine';
 import { cyanLog, greenLog, redLog, yellowLog } from './consoleColor';
 import { getSourcepathNotFoundError } from './errorMessages';
 import { type FileData, getFiles } from './file';
+import { parseOrExit } from './parseOrExit';
 import { findIdentifierCollisions, formatSize, shouldUseGzip, toDataName } from './pipeline';
 
 export type Finding = {
@@ -93,7 +93,15 @@ const extractHtmlReferences = (text: string): string[] => {
 
 const isKnownCdn = (url: string): boolean => CDN_HOSTS.some((host) => url.includes('//' + host));
 
-const stripQuery = (reference: string): string => reference.split(/[?#]/, 1)[0] ?? '';
+// The file path a reference asks for: query and fragment dropped, percent-escapes decoded
+const referencedPath = (reference: string): string => {
+  const raw = reference.split(/[?#]/, 1)[0] ?? '';
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw; // a malformed escape is part of the name
+  }
+};
 
 /**
 Resolve a reference found in `fromFile` to a served file name, or undefined when nothing is served there.
@@ -104,7 +112,7 @@ const resolveReference = (
   basePath: string,
   files: ReadonlySet<string>
 ): string | undefined => {
-  const target = stripQuery(reference);
+  const target = referencedPath(reference);
   let served: string;
   if (target.startsWith('/')) {
     if (basePath && target !== basePath && !target.startsWith(basePath + '/')) return undefined;
@@ -125,7 +133,7 @@ If every unresolved absolute ref ends in a served file, the part before it is th
 const inferBuiltPrefix = (unresolved: string[], files: ReadonlySet<string>): string | undefined => {
   const prefixes = new Set<string>();
   for (const reference of unresolved) {
-    const target = stripQuery(reference);
+    const target = referencedPath(reference);
     let best: string | undefined;
     for (const file of files) if (target.endsWith('/' + file) && (!best || file.length > best.length)) best = file;
     if (best === undefined) return undefined;
@@ -348,7 +356,7 @@ export const formatFindings = (findings: Finding[], fileCount: number): string =
 export function main(): void {
   const isStrict = process.argv.includes('--strict');
   process.argv = process.argv.filter((argument) => argument !== '--strict');
-  const options = parseArguments();
+  const options = parseOrExit();
 
   if (!existsSync(options.sourcepath)) {
     console.error(getSourcepathNotFoundError(options.sourcepath, 'not_found'));

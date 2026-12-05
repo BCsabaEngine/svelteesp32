@@ -113,7 +113,7 @@ describe('cppCodeEspIdf', () => {
       const sources: CppCodeSources = [createMockSource('index.html', '<html></html>')];
       const result = getCppCode(sources, mockFilesByExtension, mockOptions);
 
-      expect(result).toContain('static inline void initSvelteStaticFiles(httpd_handle_t server)');
+      expect(result).toContain('static inline esp_err_t initSvelteStaticFiles(httpd_handle_t server)');
     });
 
     it('should include engine comment', () => {
@@ -586,5 +586,24 @@ describe('cppCodeEspIdf', () => {
       expect(result).toContain('if (strncmp(req->uri, prefix, strlen(prefix)) != 0 && strcmp(req->uri, "/ui") != 0) {');
       expect(result).toContain('httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Not found");');
     });
+  });
+});
+
+describe('cppCodeEspIdf robustness', () => {
+  const sources: CppCodeSources = [createMockSource('index.html', '<html></html>')];
+
+  it('keeps registering after a failure and returns the first error', () => {
+    const result = getCppCode(sources, [], { ...mockOptions, spa: true });
+    const registrations = result.match(/err = httpd_register_(uri|err)_handler\(/g);
+    expect(registrations).toHaveLength(3);
+    expect(result.match(/if \(result == ESP_OK\) result = err;/g)).toHaveLength(3);
+    expect(result).toContain('return result;');
+  });
+
+  it('serves the SPA fallback to GET requests only', () => {
+    const result = getCppCode(sources, [], { ...mockOptions, spa: true });
+    const handler = result.slice(result.indexOf('static esp_err_t spa_handler_INDEX_HTML'));
+    expect(handler).toContain('if (req->method != HTTP_GET) {');
+    expect(handler.indexOf('req->method != HTTP_GET')).toBeLessThan(handler.indexOf('return file_handler_INDEX_HTML'));
   });
 });

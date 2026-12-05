@@ -26,6 +26,28 @@ export type ExtensionGroups = ExtensionGroup[];
 export const sw = (value: string, cases: Partial<Record<'always' | 'never' | 'compiler', string>>): string =>
   cases[value as 'always' | 'never' | 'compiler'] ?? '';
 
+// First of index.html / index.htm: exactly one file may own the default route
+export const findDefaultSource = <T extends { filename: string }>(sources: readonly T[]): T | undefined =>
+  sources.find((s) => s.filename === 'index.html') ?? sources.find((s) => s.filename === 'index.htm');
+
+// Escape a value for use inside a C string literal
+export const cString = (value: string): string => value.replaceAll(/["\\]/g, String.raw`\$&`);
+
+// Percent-encode a file name the way browsers put it on the request line (WHATWG path encode set)
+export const encodeRoutePath = (filename: string): string =>
+  filename.replaceAll(/[^!$&-;=@-[\]_a-z|~]/gu, (character) => encodeURIComponent(character));
+
+// ESPAsyncWebServer decodes the request path before matching; the other engines compare it as received
+export const routeName = (engine: ICopyFilesArguments['engine'], filename: string): string =>
+  engine === 'async' ? filename : encodeRoutePath(filename);
+
+// The URIs that serve the default file. ESPAsyncWebServer's matcher already covers "<basePath>/";
+// the other engines compare exactly, so the trailing-slash form needs a registration of its own.
+export const defaultUris = (engine: ICopyFilesArguments['engine'], basePath: string): string[] => {
+  if (!basePath) return ['/'];
+  return engine === 'async' ? [basePath] : [basePath, `${basePath}/`];
+};
+
 export const bufferToByteString = (buffer: Buffer): string => {
   if (buffer.length === 0) return '';
   let result = buffer[0]!.toString(10);
@@ -36,13 +58,11 @@ export const bufferToByteString = (buffer: Buffer): string => {
 // The byte strings are deliberately NOT precomputed here: each one is ~4x the payload size, and
 // genDataArrays emits only one of the two in every mode except 'compiler'. Building both up front
 // meant allocating megabytes per run just to throw them away.
-const transformSourceToTemplateData = (s: CppCodeSource, etag: string, effectiveCacheTime: number) => ({
+const transformSourceToTemplateData = (s: CppCodeSource, isDefault: boolean, effectiveCacheTime: number) => ({
   ...s,
   length: s.content.length,
   lengthGzip: s.contentGzip.length,
-  isDefault: s.filename === 'index.html' || s.filename === 'index.htm',
-  gzipSizeForManifest: s.isGzip ? s.contentGzip.length : 0,
-  etagForManifest: etag === 'never' ? 'NULL' : `etag_${s.dataname}`,
+  isDefault,
   cacheTime: effectiveCacheTime ? { value: effectiveCacheTime } : undefined
 });
 
@@ -124,18 +144,18 @@ export const computeRouteCount = (
   basePath: string,
   isSpa: boolean
 ): number => {
-  const numberDefault = sources.filter((s) => s.filename === 'index.html' || s.filename === 'index.htm').length;
-  const hasDefault = numberDefault > 0;
+  const hasDefault = findDefaultSource(sources) !== undefined;
   if (engine === 'psychic') {
     // psychic aliases the default route onto the existing handler when basePath is empty, so no extra handler is registered.
     // File routes are HTTP_ANY (one endpoint serves GET and HEAD), but the SPA catch-all is registered once per method.
-    const defaultExtra = basePath ? numberDefault : 0;
+    const defaultExtra = hasDefault && basePath ? defaultUris(engine, basePath).length : 0;
     const spaExtra = isSpa && hasDefault && basePath ? 2 : 0;
     return sources.length + defaultExtra + spaExtra;
   }
-  // espidf/async/webserver always register a separate default-route handler and a separate SPA/404 handler
+  // espidf/async/webserver always register separate default-route handlers and a separate SPA/404 handler
+  const defaultExtra = hasDefault ? defaultUris(engine, basePath).length : 0;
   const spaExtra = isSpa && hasDefault ? 1 : 0;
-  return sources.length + numberDefault + spaExtra;
+  return sources.length + defaultExtra + spaExtra;
 };
 
 // Who gets the _URI_HANDLERS defines: espidf's httpd_config_t.max_uri_handlers actually consumes
@@ -144,7 +164,7 @@ export const computeRouteCount = (
 export type UriHandlerMode = 'none' | 'informational' | 'loadBearing';
 
 export const genCommonHeader = (d: TemplateData, uriHandlerMode: UriHandlerMode): string => {
-  const lines: string[] = [];
+  const lines: string[] = ['#pragma once'];
   const etagWarn = sw(d.etag, {
     always: [
       `#ifdef ${d.definePrefix}_ENABLE_ETAG`,
@@ -222,6 +242,27 @@ export const genEtagArrays = (d: TemplateData): string =>
     ''
   );
 
+// In compiler mode the manifest may only name what the build actually declares and embeds. A
+// function-like macro drops its argument unexpanded, so the #ifdef'd-out etag_ arrays are never seen.
+const genManifestMacro = (prefix: string, flag: string, name: string, fallback: string): string =>
+  [
+    `#ifdef ${prefix}_ENABLE_${flag}`,
+    `#define ${prefix}_${name}(x) x`,
+    '#else',
+    `#define ${prefix}_${name}(x) ${fallback}`,
+    '#endif'
+  ].join('\n');
+
+const manifestEtag = (d: TemplateData, s: TransformedSource): string => {
+  if (d.etag === 'never') return 'NULL';
+  return d.etag === 'compiler' ? `${d.definePrefix}_ETAG_REF(etag_${s.dataname})` : `etag_${s.dataname}`;
+};
+
+const manifestGzipSize = (d: TemplateData, s: TransformedSource): string => {
+  if (!s.isGzip || d.gzip === 'never') return '0';
+  return d.gzip === 'compiler' ? `${d.definePrefix}_GZIP_SIZE(${s.lengthGzip})` : s.lengthGzip.toString();
+};
+
 // espidf's header is compiled as C, where a bare `struct X {}` does not introduce the bare name X.
 export const genManifest = (d: TemplateData, isCStyle = false): string =>
   [
@@ -233,11 +274,13 @@ export const genManifest = (d: TemplateData, isCStyle = false): string =>
     `  const char* etag;`,
     `  const char* contentType;`,
     isCStyle ? `} ${d.definePrefix}_FileInfo;` : `};`,
+    ...(d.etag === 'compiler' ? [genManifestMacro(d.definePrefix, 'ETAG', 'ETAG_REF', 'NULL')] : []),
+    ...(d.gzip === 'compiler' ? [genManifestMacro(d.definePrefix, 'GZIP', 'GZIP_SIZE', '0')] : []),
     `// File manifest array`,
     `static const ${d.definePrefix}_FileInfo ${d.definePrefix}_FILES[] = {`,
     ...d.sources.map(
       (s) =>
-        `  { "${d.basePath}/${s.filename}", ${s.length}, ${s.gzipSizeForManifest}, ${s.etagForManifest}, "${s.mime}" },`
+        `  { "${cString(`${d.basePath}/${s.filename}`)}", ${s.length}, ${manifestGzipSize(d, s)}, ${manifestEtag(d, s)}, "${s.mime}" },`
     ),
     `};`,
     `static const size_t ${d.definePrefix}_FILE_COUNT = sizeof(${d.definePrefix}_FILES) / sizeof(${d.definePrefix}_FILES[0]);`
@@ -281,12 +324,13 @@ export const getCppCode = (
   options: ICopyFilesArguments,
   totals?: { size: number; gzipsize: number }
 ): string => {
+  const defaultSource = findDefaultSource(sources);
   const transformedSources = sources.map((s) => {
     const effectiveCacheTime =
       s.mime === 'text/html'
         ? (options.cachetimeHtml ?? options.cachetime)
         : (options.cachetimeAssets ?? options.cachetime);
-    return transformSourceToTemplateData(s, options.etag, effectiveCacheTime);
+    return transformSourceToTemplateData(s, s === defaultSource, effectiveCacheTime);
   });
   const spaSource = options.spa ? transformedSources.find((s) => s.isDefault) : undefined;
   const routeCount = computeRouteCount(sources, options.engine, options.basePath, !!options.spa);

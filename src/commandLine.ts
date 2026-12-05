@@ -94,6 +94,7 @@ Options:
   --spa                      Serve index.html for unmatched routes (SPA routing) (default: false)
   --manifest                 Write companion JSON manifest file alongside the header (default: false)
   -h, --help                 Show this help
+  -v, --version              Print the svelteesp32 version (--version <value> embeds one instead)
 
 RC File:
   The tool searches for .svelteesp32rc.json (or .svelteesp32rc) in:
@@ -417,6 +418,8 @@ export const RC_VALID_KEYS: ReadonlySet<string> = new Set([
   'manifest'
 ]);
 
+const RC_STRING_KEYS = ['sourcepath', 'outputfile', 'version', 'espmethod', 'define', 'basepath'] as const;
+
 export function validateRcConfig(config: unknown, rcPath: string): IRcFileConfig {
   if (typeof config !== 'object' || config === null) throw new Error(`RC file ${rcPath} must contain a JSON object`);
 
@@ -428,6 +431,12 @@ export function validateRcConfig(config: unknown, rcPath: string): IRcFileConfig
     if (!RC_VALID_KEYS.has(key)) console.warn(yellowLog(`Warning: Unknown property '${key}' in RC file ${rcPath}`));
 
   // Validate individual properties
+  for (const key of RC_STRING_KEYS) {
+    const value = configObject[key];
+    if (value !== undefined && typeof value !== 'string')
+      throw new TypeError(`Invalid ${key} in RC file: ${value} (must be a string)`);
+  }
+
   if (configObject['engine'] !== undefined) configObject['engine'] = validateEngine(configObject['engine'] as string);
 
   if (configObject['etag'] !== undefined)
@@ -476,8 +485,28 @@ export function parseArguments(): ICopyFilesArguments {
   }
 }
 
+// Typed void rather than never, like showHelp(): tests stub process.exit
+function showVersion(): void {
+  console.log(String(parsePackageJson(path.join(__dirname, '..', 'package.json'))['version']));
+  process.exit(0);
+}
+
+// `--version <value>` embeds a version string in the header; without a value it asks for ours
+const isVersionRequest = (argument: string, nextArgument: string | undefined): boolean =>
+  argument === '-v' || (argument === '--version' && (nextArgument === undefined || nextArgument.startsWith('-')));
+
 function parseCommandLine(): ICopyFilesArguments {
   const arguments_ = process.argv.slice(2);
+
+  // Help and version are answered before any RC file is read, so a broken one cannot block them
+  if (arguments_.some((argument) => argument === '--help' || argument === '-h')) {
+    showHelp();
+    return {} as ICopyFilesArguments; // process.exit(0) in showHelp() means this is unreachable in production
+  }
+  if (arguments_.some((argument, index) => isVersionRequest(argument, arguments_[index + 1]))) {
+    showVersion();
+    return {} as ICopyFilesArguments; // process.exit(0) in showVersion() means this is unreachable in production
+  }
 
   // STEP 1: Check for --config flag first
   let customConfigPath: string | undefined;
@@ -524,8 +553,7 @@ function parseCommandLine(): ICopyFilesArguments {
     configSource: 'cli'
   };
 
-  // STEP 4: Merge RC file values (conditional per-key merges; not foldable into the literal)
-  // eslint-disable-next-line unicorn/no-immediate-mutation
+  // STEP 4: Merge RC file values (conditional per-key merges)
   if (rcConfig.engine) result.engine = rcConfig.engine;
   if (rcConfig.sourcepath) result.sourcepath = rcConfig.sourcepath;
   if (rcConfig.outputfile) result.outputfile = rcConfig.outputfile;
@@ -614,12 +642,6 @@ function parseCommandLine(): ICopyFilesArguments {
     const argument = arguments_[index];
 
     if (!argument) continue;
-
-    // Handle --help or -h
-    if (argument === '--help' || argument === '-h') {
-      showHelp();
-      return result as ICopyFilesArguments; // process.exit(0) in showHelp() means this is unreachable in production
-    }
 
     // Handle --flag=value format
     if (argument.startsWith('--') && argument.includes('=')) {
@@ -727,17 +749,20 @@ export { getNpmPackageVariable, hasNpmVariables, interpolateNpmVariables, parseS
 
 export function formatConfig(commandLine: ICopyFilesArguments): string {
   const relativeOutput = path.relative(process.cwd(), commandLine.outputfile);
+  // This line ends up in the header: an absolute path would publish the local directory layout
+  const sourcepath = path.isAbsolute(commandLine.sourcepath)
+    ? path.relative(process.cwd(), commandLine.sourcepath) || '.'
+    : commandLine.sourcepath;
   const parts: string[] = [
     `source=${commandLine.configSource}`,
     `engine=${commandLine.engine}`,
-    `sourcepath=${commandLine.sourcepath}`,
+    `sourcepath=${sourcepath}`,
     `outputfile=${relativeOutput}`,
     `etag=${commandLine.etag}`,
     `gzip=${commandLine.gzip}`,
     `cachetime=${commandLine.cachetime}`
   ];
 
-  // eslint-disable-next-line unicorn/no-immediate-mutation -- conditional pushes, not foldable into the literal
   if (commandLine.cachetimeHtml !== undefined) parts.push(`cachetimeHtml=${commandLine.cachetimeHtml}`);
 
   if (commandLine.cachetimeAssets !== undefined) parts.push(`cachetimeAssets=${commandLine.cachetimeAssets}`);
@@ -762,6 +787,5 @@ export function formatConfig(commandLine: ICopyFilesArguments): string {
 
   if (commandLine.exclude.length > 0) parts.push(`exclude=[${commandLine.exclude.join(', ')}]`);
 
-  // eslint-disable-next-line unicorn/prefer-string-replace-all
   return parts.join(' ').replace(/[\n\r]/g, ' ');
 }

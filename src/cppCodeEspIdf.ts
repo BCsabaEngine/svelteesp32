@@ -1,6 +1,8 @@
 import type { TemplateData, TransformedSource } from './cppCode';
 import {
   cacheCtrl,
+  cString,
+  defaultUris,
   gateEtag,
   gateGzip,
   genCacheHeaders,
@@ -8,11 +10,28 @@ import {
   genDataArrays,
   genEtagArrays,
   genHook,
-  genManifest
+  genManifest,
+  routeName
 } from './cppCode';
 
+// Symbols of the default routes, in the order of defaultUris(): the base path, then its trailing-slash form
+const defaultRouteNames = (d: TemplateData, source: TransformedSource): { name: string; uri: string }[] =>
+  defaultUris('espidf', d.basePath).map((uri, index) => ({
+    name: `route_def_${index === 0 ? '' : 'slash_'}${source.datanameUpperCase}`,
+    uri
+  }));
+
+const genEspIdfRoute = (name: string, uri: string, source: TransformedSource): string =>
+  [
+    `static const httpd_uri_t ${name} = {`,
+    `    .uri = "${uri}",`,
+    `    .method = HTTP_GET,`,
+    `    .handler = file_handler_${source.datanameUpperCase},`,
+    `};`
+  ].join('\n');
+
 const genEspIdfFileHandler = (d: TemplateData, source: TransformedSource): string => {
-  const path = `${d.basePath}/${source.filename}`;
+  const path = cString(`${d.basePath}/${source.filename}`);
   const lines: string[] = [`static esp_err_t file_handler_${source.datanameUpperCase} (httpd_req_t *req)`, '{'];
   // RFC 7232 4.1: a 304 must repeat the Cache-Control and ETag a 200 would have carried, otherwise
   // the client cannot refresh the stored response's freshness lifetime and revalidates every time.
@@ -55,25 +74,17 @@ const genEspIdfFileHandler = (d: TemplateData, source: TransformedSource): strin
     `    return ESP_OK;`,
     `}`
   );
-  if (source.isDefault) {
-    const defaultUri = d.basePath || '/';
-    lines.push(
-      `static const httpd_uri_t route_def_${source.datanameUpperCase} = {`,
-      `    .uri = "${defaultUri}",`,
-      `    .method = HTTP_GET,`,
-      `    .handler = file_handler_${source.datanameUpperCase},`,
-      `};`
-    );
-  }
+  if (source.isDefault)
+    for (const { name, uri } of defaultRouteNames(d, source)) lines.push(genEspIdfRoute(name, uri, source));
   lines.push(
-    `static const httpd_uri_t route_${source.datanameUpperCase} = {`,
-    `    .uri = "${path}",`,
-    `    .method = HTTP_GET,`,
-    `    .handler = file_handler_${source.datanameUpperCase},`,
-    `};`
+    genEspIdfRoute(`route_${source.datanameUpperCase}`, `${d.basePath}/${routeName('espidf', source.filename)}`, source)
   );
   return lines.join('\n');
 };
+
+// Every route is attempted even after a failure, so one clash does not take the others down;
+// the first error is returned, e.g. ESP_ERR_HTTPD_HANDLERS_FULL when max_uri_handlers is too small
+const genRegistration = (call: string): string[] => [`    err = ${call};`, `    if (result == ESP_OK) result = err;`];
 
 export const genEspIdfCpp = (d: TemplateData): string => {
   const lines: string[] = [
@@ -99,7 +110,13 @@ export const genEspIdfCpp = (d: TemplateData): string => {
   for (const source of d.sources) lines.push(genEspIdfFileHandler(d, source));
   if (d.spa && d.spaSource) {
     const source = d.spaSource;
-    lines.push(`static esp_err_t spa_handler_${source.datanameUpperCase}(httpd_req_t *req, httpd_err_code_t err) {`);
+    lines.push(
+      `static esp_err_t spa_handler_${source.datanameUpperCase}(httpd_req_t *req, httpd_err_code_t err) {`,
+      `    if (req->method != HTTP_GET) {`,
+      `        httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Not found");`,
+      `        return ESP_FAIL;`,
+      `    }`
+    );
     if (d.basePath)
       lines.push(
         `    const char* prefix = "${d.basePath}/";`,
@@ -111,15 +128,22 @@ export const genEspIdfCpp = (d: TemplateData): string => {
 
     lines.push(`    return file_handler_${source.datanameUpperCase}(req);`, `}`);
   }
-  lines.push(`static inline void ${d.methodName}(httpd_handle_t server) {`);
+  lines.push(
+    `static inline esp_err_t ${d.methodName}(httpd_handle_t server) {`,
+    `    esp_err_t result = ESP_OK;`,
+    `    esp_err_t err;`
+  );
   for (const source of d.sources) {
-    if (source.isDefault) lines.push(`    httpd_register_uri_handler(server, &route_def_${source.datanameUpperCase});`);
-    lines.push(`    httpd_register_uri_handler(server, &route_${source.datanameUpperCase});`);
+    const names = source.isDefault ? defaultRouteNames(d, source).map((r) => r.name) : [];
+    for (const name of [...names, `route_${source.datanameUpperCase}`])
+      lines.push(...genRegistration(`httpd_register_uri_handler(server, &${name})`));
   }
   if (d.spa && d.spaSource)
     lines.push(
-      `    httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, spa_handler_${d.spaSource.datanameUpperCase});`
+      ...genRegistration(
+        `httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, spa_handler_${d.spaSource.datanameUpperCase})`
+      )
     );
-  lines.push('}');
+  lines.push(`    return result;`, '}');
   return lines.join('\n');
 };

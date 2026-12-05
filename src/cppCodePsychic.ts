@@ -1,6 +1,8 @@
 import type { TemplateData, TransformedSource } from './cppCode';
 import {
   cacheCtrl,
+  cString,
+  defaultUris,
   gateEtag,
   gateGzip,
   genCacheHeaders,
@@ -8,7 +10,8 @@ import {
   genDataArrays,
   genEtagArrays,
   genHook,
-  genManifest
+  genManifest,
+  routeName
 } from './cppCode';
 
 // isAnyMethod: the route is registered as HTTP_ANY, so the handler must reject methods other than GET/HEAD itself
@@ -88,29 +91,31 @@ export const genPsychicCpp = (d: TemplateData): string => {
   // HTTP_ANY keeps GET and HEAD on a single endpoint (psychic matches HTTP_ANY against every method),
   // so HEAD costs no extra PsychicEndpoint. The handler rejects anything but GET/HEAD with a 405.
   for (const source of d.sources) {
-    const path = `${d.basePath}/${source.filename}`;
+    const path = cString(`${d.basePath}/${source.filename}`);
+    const uri = `${d.basePath}/${routeName('psychic', source.filename)}`;
     const serverPrefix = source.isDefault && !d.basePath ? 'server->defaultEndpoint = ' : '';
     lines.push(
       '//',
       `// ${source.filename}`,
-      `  ${serverPrefix}server->on("${path}", HTTP_ANY, [](PsychicRequest * request, PsychicResponse * response) {`,
+      `  ${serverPrefix}server->on("${uri}", HTTP_ANY, [](PsychicRequest * request, PsychicResponse * response) {`,
       genPsychicHandlerBody(d, source, path, true),
       `  });`
     );
     if (source.isDefault && d.basePath)
-      lines.push(
-        '//',
-        `// ${source.filename} (base path route)`,
-        `  server->on("${d.basePath}", HTTP_ANY, [](PsychicRequest * request, PsychicResponse * response) {`,
-        genPsychicHandlerBody(d, source, d.basePath, true),
-        `  });`
-      );
+      for (const defaultUri of defaultUris('psychic', d.basePath))
+        lines.push(
+          '//',
+          `// ${source.filename} (base path route)`,
+          `  server->on("${defaultUri}", HTTP_ANY, [](PsychicRequest * request, PsychicResponse * response) {`,
+          genPsychicHandlerBody(d, source, defaultUri, true),
+          `  });`
+        );
   }
   // The SPA catch-all stays method-specific: an HTTP_ANY wildcard would shadow API routes the user
   // registers under basePath after this function runs, since psychic matches endpoints in order.
   if (d.spa && d.spaSource && d.basePath) {
     const source = d.spaSource;
-    const path = `${d.basePath}/${source.filename}`;
+    const path = cString(`${d.basePath}/${source.filename}`);
     for (const method of ['HTTP_GET', 'HTTP_HEAD'])
       lines.push(
         '//',

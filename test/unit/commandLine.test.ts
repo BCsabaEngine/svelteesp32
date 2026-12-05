@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -2070,7 +2071,7 @@ describe('commandLine', () => {
 
       expect(result).toContain('source=cli');
       expect(result).toContain('engine=psychic');
-      expect(result).toContain('sourcepath=/test/dist');
+      expect(result).toContain(`sourcepath=${path.relative(process.cwd(), '/test/dist')}`);
       expect(result).toContain('outputfile=');
       expect(result).toContain('etag=');
       expect(result).toContain('gzip=');
@@ -2836,5 +2837,38 @@ describe('commandLine', () => {
       const { formatConfig } = await import('../../src/commandLine');
       expect(formatConfig({ ...formatConfigDefaults, analyze: true })).toContain('analyze=true');
     });
+  });
+
+  describe('tool version, help and RC string types', () => {
+    it.each([['--version'], ['-v']])('prints the tool version for a bare %s', async (flag) => {
+      process.argv = ['node', 'script.js', flag];
+      const fsModule = await import('node:fs');
+      vi.mocked(fsModule.existsSync).mockReturnValue(false);
+      vi.mocked(fsModule.readFileSync).mockReturnValue('{"version":"9.9.9"}');
+
+      const { parseArguments } = await import('../../src/commandLine');
+      parseArguments();
+
+      expect(console.log).toHaveBeenCalledWith('9.9.9');
+      expect(process.exit).toHaveBeenCalledWith(0);
+    });
+
+    it('shows help even when the RC file is broken', async () => {
+      process.argv = ['node', 'script.js', '--help'];
+      const parseArguments = await parseWithRc('{ not json');
+
+      expect(() => parseArguments()).not.toThrow();
+      expect(process.exit).toHaveBeenCalledWith(0);
+    });
+
+    it.each(['sourcepath', 'outputfile', 'basepath', 'espmethod', 'define'])(
+      'rejects a non-string %s in the RC file',
+      async (key) => {
+        process.argv = ['node', 'script.js'];
+        const parseArguments = await parseWithRc(JSON.stringify({ sourcepath: '/test/dist', [key]: 5 }));
+
+        expect(() => parseArguments()).toThrow(`Invalid ${key} in RC file`);
+      }
+    );
   });
 });

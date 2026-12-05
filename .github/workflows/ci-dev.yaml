@@ -4,14 +4,22 @@ on:
   push:
     branches-ignore:
       - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
 
 jobs:
   check:
     name: Source Revision
+    # Same-repository branches are already covered by push; this keeps pull_request to forks
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [26.x, 24.x, 22.x]
+        node-version: [26.x, 24.x]
 
     steps:
       - uses: actions/checkout@v7
@@ -38,3 +46,43 @@ jobs:
 
       - name: Run Tests
         run: npm run test:coverage
+
+  # The only check that compiles the generated headers against the real libraries
+  firmware:
+    name: Compile generated headers
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: 'npm'
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: platformio-${{ hashFiles('demo/*/platformio.ini') }}
+
+      - name: Install Dependencies
+        run: npm ci && pip install platformio==6.2.0
+
+      - name: Generate Headers
+        run: |
+          ./package.script
+          cp demo/esp32/src/credentials.h.example demo/esp32/src/credentials.h
+          cp demo/esp32idf/src/credentials.h.example demo/esp32idf/src/credentials.h
+
+      - name: Build Arduino Engines
+        run: >
+          pio run -d demo/esp32
+          -e webserver_EC_OFF -e async_EC_OFF -e psychic_EC_OFF
+          -e webserver_ECGC -e async_ECGC -e psychic_ECGC
+
+      - name: Build ESP-IDF Engine
+        run: pio run -d demo/esp32idf -e idf_EC_OFF -e idf_ECGC -e idf_SPA
